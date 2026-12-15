@@ -33,8 +33,8 @@ jobs:
           context: .
           push: true
           tags: |
-            ghcr.io/${{ github.repository_owner }}/ghostlink-enterprise:${{ steps.meta.outputs.VERSION }}
-            ghcr.io/${{ github.repository_owner }}/ghostlink-enterprise:latest
+            ghcr.io/ainarsarhipovs/ghostlink-enterprise:${{ steps.meta.outputs.VERSION }}
+            ghcr.io/ainarsarhipovs/ghostlink-enterprise:latest
 
       - name: Install Helm
         uses: azure/setup-helm@v4
@@ -42,4 +42,4 @@ jobs:
       - name: Package and push Helm chart to OCI registry
         run: |
           helm package charts/ghostlink --version ${{ steps.meta.outputs.VERSION }} --app-version ${{ steps.meta.outputs.VERSION }}
-          helm push ghostlink-${{ steps.meta.outputs.VERSION }}.tgz oci://ghcr.io/${{ github.repository_owner }}/charts
+          helm push ghostlink-${{ steps.meta.outputs.VERSION }}.tgz oci://ghcr.io/ainarsarhipovs/charts
