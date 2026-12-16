@@ -8,7 +8,7 @@
         :root {
             --bg: #090d16;
             --surface: #111827;
-            --surface-hover: #1f2937;
+            --surface-hover: #162033;
             --border: #1f2937;
             --text: #f9fafb;
             --muted: #9ca3af;
@@ -65,7 +65,7 @@
         .btn-primary { background: var(--primary); color: #fff; }
         .btn-primary:hover { background: var(--primary-hover); transform: translateY(-1px); }
         .btn-outline { background: transparent; border: 1px solid #374151; color: var(--text); }
-        .btn-outline:hover { background: var(--surface); }
+        .btn-outline:hover { background: #1f2937; border-color: #4b5563; }
 
         /* Hero Section */
         .hero {
@@ -255,19 +255,113 @@
         .roi-result { background: #090d16; border: 1px solid #1f2937; border-radius: 12px; padding: 28px 20px; text-align: center; }
         .roi-number { font-size: clamp(36px, 6vw, 48px); font-weight: 800; color: var(--accent); margin: 8px 0; }
 
-        /* Pricing */
-        .pricing-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 24px; max-width: 860px; margin: 0 auto; }
-        .price-card { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 32px 24px; position: relative; }
-        .price-card.featured { border: 2px solid var(--primary); }
+        /* Pricing Cards with Interactive Hover Glow */
+        .pricing-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(310px, 1fr));
+            gap: 26px;
+            max-width: 920px;
+            margin: 0 auto;
+            align-items: stretch;
+        }
+        .price-card {
+            background: var(--surface);
+            border: 1px solid #263042;
+            border-radius: 16px;
+            padding: 32px 26px;
+            position: relative;
+            display: flex;
+            flex-direction: column;
+            transition: transform 0.25s ease, box-shadow 0.25s ease, border-color 0.25s ease, background-color 0.25s ease;
+        }
+        .price-card:hover {
+            transform: translateY(-5px);
+            background-color: var(--surface-hover);
+            border-color: #60a5fa;
+            box-shadow: 0 20px 45px -12px rgba(59, 130, 246, 0.28), 0 0 24px rgba(59, 130, 246, 0.14);
+        }
+        .price-card.featured {
+            border: 2px solid var(--primary);
+            background: linear-gradient(180deg, #131c31 0%, #111827 100%);
+        }
+        .price-card.featured:hover {
+            border-color: #93c5fd;
+            background: linear-gradient(180deg, #182542 0%, #162033 100%);
+            box-shadow: 0 24px 55px -12px rgba(59, 130, 246, 0.42), 0 0 32px rgba(59, 130, 246, 0.22);
+        }
         .badge-popular {
             position: absolute; top: -12px; right: 20px; background: var(--primary); color: #fff;
-            font-size: 11px; font-weight: 700; padding: 4px 12px; border-radius: 999px;
+            font-size: 11px; font-weight: 700; padding: 4px 12px; border-radius: 999px; letter-spacing: 0.4px;
         }
-        .price { font-size: 38px; font-weight: 800; margin: 14px 0; }
+        .price { font-size: 40px; font-weight: 800; margin: 14px 0 6px; }
         .price span { font-size: 15px; color: var(--muted); font-weight: 400; }
-        .features { list-style: none; margin: 20px 0 28px; }
-        .features li { margin-bottom: 12px; font-size: 14.5px; color: #d1d5db; display: flex; align-items: flex-start; gap: 10px; }
+        .plan-divider {
+            font-size: 11.5px;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.8px;
+            color: #60a5fa;
+            margin: 18px 0 12px;
+            padding-top: 14px;
+            border-top: 1px solid #1f2937;
+        }
+        .features { list-style: none; margin: 0 0 28px; flex: 1; }
+        .features li { margin-bottom: 12px; font-size: 14px; color: #d1d5db; display: flex; align-items: flex-start; gap: 10px; line-height: 1.45; }
         .features li::before { content: "✓"; color: var(--accent); font-weight: bold; flex-shrink: 0; }
+        .features li.ent-item::before { content: "★"; color: #60a5fa; }
+        .ent-pill {
+            display: inline-block;
+            background: rgba(59, 130, 246, 0.18);
+            color: #93c5fd;
+            border: 1px solid rgba(59, 130, 246, 0.35);
+            font-size: 10px;
+            font-weight: 700;
+            padding: 1px 6px;
+            border-radius: 4px;
+            text-transform: uppercase;
+            margin-left: 4px;
+            vertical-align: middle;
+        }
+
+        /* Side-by-Side Comparison Table */
+        .compare-wrapper {
+            max-width: 920px;
+            margin: 44px auto 0;
+            background: var(--surface);
+            border: 1px solid #1f2937;
+            border-radius: 14px;
+            overflow: hidden;
+        }
+        .compare-header {
+            padding: 18px 22px;
+            background: #0d1320;
+            border-bottom: 1px solid #1f2937;
+            font-size: 16px;
+            font-weight: 700;
+        }
+        .compare-table {
+            width: 100%;
+            min-width: 580px;
+            border-collapse: collapse;
+            font-size: 14px;
+        }
+        .compare-table th, .compare-table td {
+            padding: 13px 20px;
+            border-bottom: 1px solid #1f2937;
+            text-align: left;
+        }
+        .compare-table th {
+            background: #131926;
+            color: var(--muted);
+            font-size: 12px;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+        .compare-table tr:last-child td { border-bottom: none; }
+        .compare-table td.center, .compare-table th.center { text-align: center; }
+        .chk-yes { color: var(--accent); font-weight: 700; }
+        .chk-ent { color: #60a5fa; font-weight: 700; }
+        .chk-no { color: #4b5563; }
 
         footer { border-top: 1px solid var(--border); padding: 36px 0; text-align: center; color: var(--muted); font-size: 13.5px; }
 
@@ -512,38 +606,114 @@
         </div>
     </section>
 
-    <!-- PRICING -->
+    <!-- PRICING & PLAN COMPARISON -->
     <section id="pricing" class="section">
         <div class="section-header">
             <h2>Simple, Transparent Annual Licensing</h2>
-            <p>Instant automated key delivery upon checkout. Self-hosted inside your own infrastructure—your data never leaves your network.</p>
+            <p>Instant automated key delivery upon checkout. Both tiers include our full zero-PII security core—upgrade to Enterprise for autonomous 24/7 remediation and observability.</p>
         </div>
         <div class="pricing-grid">
+            <!-- GROWTH PLAN -->
             <div class="price-card">
                 <h3>Growth Team</h3>
-                <p style="color: var(--muted); font-size: 14px;">Full transparent observability &amp; manual quarantine for scaling teams.</p>
+                <p style="color: var(--muted); font-size: 14px;">Full kernel-level visibility &amp; manual quarantine for scaling engineering teams.</p>
                 <div class="price">£1,490 <span>/ year</span></div>
+                <div class="plan-divider" style="color: var(--muted);">Included Core Capabilities</div>
                 <ul class="features">
-                    <li>Up to 3 Production Clusters / Nodes</li>
-                    <li>Kernel Transparent Sidecar &amp; Caller Attribution</li>
-                    <li>1-Click Manual Zombie Quarantine &amp; Slack Alerts</li>
-                    <li>AES-256-GCM Storage &amp; CSV/JSON Audit Exports</li>
+                    <li><strong>Up to 3 Production Clusters / Nodes</strong></li>
+                    <li>Kernel Transparent Sidecar (<code>iptables</code> + TLS SNI)</li>
+                    <li>Zero-Config Pod &amp; Runtime Caller Attribution</li>
+                    <li>1-Click Manual Zombie Quarantine Circuit Breaker</li>
+                    <li>Real-Time Slack FinOps &amp; Security Alerts</li>
+                    <li>AES-256-GCM Encrypted Storage &amp; Zero-PII Core</li>
+                    <li>One-Click CSV &amp; JSON Compliance Audit Exports</li>
                 </ul>
                 <a href="https://buy.stripe.com/8x2bIT8nN1GuetYdk0bo400" class="btn btn-outline" style="width: 100%;">Buy Growth License</a>
             </div>
 
+            <!-- ENTERPRISE PLAN -->
             <div class="price-card featured">
                 <div class="badge-popular">MOST POPULAR</div>
                 <h3>Enterprise Unlimited</h3>
-                <p style="color: var(--muted); font-size: 14px;">Autonomous 24/7 budget protection &amp; zero-trust compliance.</p>
+                <p style="color: var(--muted); font-size: 14px;">Autonomous 24/7 self-healing budget protection &amp; strict zero-trust compliance.</p>
                 <div class="price">£3,990 <span>/ year</span></div>
+                <div class="plan-divider">Everything in Growth Team, Plus:</div>
                 <ul class="features">
-                    <li>Unlimited Kubernetes Clusters &amp; VPCs</li>
-                    <li><strong>Autonomous Self-Healing Auto-Quarantine (24/7)</strong></li>
-                    <li><strong>Native Prometheus &amp; Grafana <code>/metrics</code> Exporter</strong></li>
-                    <li><strong>Mutual TLS (mTLS) &amp; Vault <code>existingSecret</code> Support</strong></li>
+                    <li><strong>Unlimited Kubernetes Clusters, Nodes &amp; VPCs</strong></li>
+                    <li class="ent-item"><div><strong>Autonomous 24/7 Self-Healing Auto-Quarantine</strong> <span class="ent-pill">Enterprise</span><br><span style="font-size:12.5px;color:var(--muted);">Automatically stops runaway 4xx/5xx API loops while your team sleeps.</span></div></li>
+                    <li class="ent-item"><div><strong>Native Prometheus &amp; Grafana <code>/metrics</code> Exporter</strong> <span class="ent-pill">Enterprise</span><br><span style="font-size:12.5px;color:var(--muted);">Stream live £ savings and zombie gauges into Grafana or Datadog.</span></div></li>
+                    <li class="ent-item"><div><strong>Mutual TLS (mTLS) Client-Certificate Admin Auth</strong> <span class="ent-pill">Enterprise</span><br><span style="font-size:12.5px;color:var(--muted);">Require cryptographic client certificates on port 8889 for InfoSec compliance.</span></div></li>
+                    <li class="ent-item"><div><strong>HashiCorp Vault &amp; AWS Secrets Manager Support</strong> <span class="ent-pill">Enterprise</span><br><span style="font-size:12.5px;color:var(--muted);">Inject credentials via pre-existing Kubernetes Secrets (<code>existingSecret</code>).</span></div></li>
                 </ul>
                 <a href="https://buy.stripe.com/aFadR17jJgBoadI5Rybo401" class="btn btn-primary" style="width: 100%;">Buy Enterprise License →</a>
+            </div>
+        </div>
+
+        <!-- FULL FEATURE COMPARISON TABLE -->
+        <div class="compare-wrapper">
+            <div class="compare-header">Full Feature &amp; Security Comparison</div>
+            <div class="table-scroll">
+                <table class="compare-table">
+                    <thead>
+                        <tr>
+                            <th>Capability / Security Control</th>
+                            <th class="center">Growth (£1,490/yr)</th>
+                            <th class="center" style="color:#60a5fa;">Enterprise (£3,990/yr)</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr>
+                            <td>Production Kubernetes Clusters &amp; VPCs</td>
+                            <td class="center">Up to 3</td>
+                            <td class="center chk-ent">Unlimited</td>
+                        </tr>
+                        <tr>
+                            <td>Kernel-Level Transparent Sidecar (<code>8890</code>/<code>8891</code>) &amp; TLS SNI</td>
+                            <td class="center chk-yes">✓</td>
+                            <td class="center chk-yes">✓</td>
+                        </tr>
+                        <tr>
+                            <td>Zero-Config Caller Workload Attribution</td>
+                            <td class="center chk-yes">✓</td>
+                            <td class="center chk-yes">✓</td>
+                        </tr>
+                        <tr>
+                            <td>1-Click Manual Zombie Quarantine &amp; Slack Alerts</td>
+                            <td class="center chk-yes">✓</td>
+                            <td class="center chk-yes">✓</td>
+                        </tr>
+                        <tr>
+                            <td>AES-256-GCM Encrypted DB, ECDSA Licensing &amp; Cosign SBOM</td>
+                            <td class="center chk-yes">✓</td>
+                            <td class="center chk-yes">✓</td>
+                        </tr>
+                        <tr>
+                            <td>CSV &amp; JSON Compliance Audit Exports</td>
+                            <td class="center chk-yes">✓</td>
+                            <td class="center chk-yes">✓</td>
+                        </tr>
+                        <tr>
+                            <td><strong>Autonomous 24/7 Self-Healing Auto-Quarantine</strong></td>
+                            <td class="center chk-no">—</td>
+                            <td class="center chk-ent">✓ Included</td>
+                        </tr>
+                        <tr>
+                            <td><strong>Native Prometheus &amp; Grafana <code>/metrics</code> Exporter</strong></td>
+                            <td class="center chk-no">—</td>
+                            <td class="center chk-ent">✓ Included</td>
+                        </tr>
+                        <tr>
+                            <td><strong>Mutual TLS (mTLS) Client-Certificate Authentication</strong></td>
+                            <td class="center chk-no">—</td>
+                            <td class="center chk-ent">✓ Included</td>
+                        </tr>
+                        <tr>
+                            <td><strong>Vault / AWS Secrets Manager (<code>existingSecret</code>)</strong></td>
+                            <td class="center chk-no">—</td>
+                            <td class="center chk-ent">✓ Included</td>
+                        </tr>
+                    </tbody>
+                </table>
             </div>
         </div>
     </section>
