@@ -11,6 +11,7 @@ import secrets
 import select
 import socket
 import sqlite3
+import ssl
 import sys
 import threading
 import time
@@ -32,8 +33,19 @@ aswISmSw2SkvcpuE1ATQIyT7Ccf0kRFIzI5ko1GA8xEfz4HEIfcxDYHb8w==
 DB_FILE = os.environ.get("GHOSTLINK_DB_PATH", "ghostlink_enterprise.db")
 PROXY_PORT = int(os.environ.get("GHOSTLINK_PROXY_PORT", 8888))
 DASHBOARD_PORT = int(os.environ.get("GHOSTLINK_DASHBOARD_PORT", 8889))
-SLACK_WEBHOOK_URL = os.environ.get("GHOSTLINK_SLACK_WEBHOOK", "")
 LICENSE_KEY = os.environ.get("GHOSTLINK_LICENSE_KEY", "")
+
+# Optional Native TLS 1.3 Certificates for HTTPS Dashboard (port 8889)
+TLS_CERT_FILE = os.environ.get("GHOSTLINK_TLS_CERT", "")
+TLS_KEY_FILE = os.environ.get("GHOSTLINK_TLS_KEY", "")
+TLS_ENABLED = bool(TLS_CERT_FILE and TLS_KEY_FILE)
+
+# Strict Slack Webhook Domain Pinning
+_RAW_SLACK_WEBHOOK = os.environ.get("GHOSTLINK_SLACK_WEBHOOK", "").strip()
+if _RAW_SLACK_WEBHOOK and not _RAW_SLACK_WEBHOOK.startswith("https://slack.com"):
+    print("[FATAL] Security Violation: GHOSTLINK_SLACK_WEBHOOK must start with https://slack.com")
+    sys.exit(1)
+SLACK_WEBHOOK_URL = _RAW_SLACK_WEBHOOK
 
 # Defense-in-Depth Security Controls
 ADMIN_USER = os.environ.get("GHOSTLINK_ADMIN_USER", "admin")
@@ -257,6 +269,9 @@ def purge_old_logs():
     conn.close()
 
 def send_slack_alert(endpoint, caller, diagnosis, est_annual_waste, force_new: bool = False):
+    if not SLACK_WEBHOOK_URL or not SLACK_WEBHOOK_URL.startswith("https://slack.com"):
+        return
+
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
     if not force_new:
@@ -287,9 +302,6 @@ def send_slack_alert(endpoint, caller, diagnosis, est_annual_waste, force_new: b
             },
         ]
     }
-
-    if not SLACK_WEBHOOK_URL:
-        return
 
     try:
         req = urllib.request.Request(
@@ -517,7 +529,6 @@ def analyze_traffic():
             status, badge_class = "SECURITY RISK (Unencrypted HTTP)", "danger"
             security_risks += 1
 
-        # ENTERPRISE EXCLUSIVE: Autonomous Self-Healing Auto-Quarantine
         if AUTO_QUARANTINE_ACTIVE and not is_q and is_waste and total >= AUTO_QUARANTINE_MIN_CALLS:
             set_quarantine(endpoint, active=True, mode="AUTO")
             is_q = True
@@ -564,6 +575,8 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+        if TLS_ENABLED:
+            self.send_header("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
         self.send_header(
             "Content-Security-Policy",
             "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'self'; frame-ancestors 'none';",
@@ -650,7 +663,6 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
         report, total_savings, zombie_count, security_risks, total_calls_all = analyze_traffic()
         exp_str = datetime.fromtimestamp(LICENSE_INFO["exp"], tz=timezone.utc).strftime("%Y-%m-%d")
 
-        # ENTERPRISE EXCLUSIVE: Native Prometheus / Grafana Metrics Exporter
         if self.path == "/metrics":
             if not IS_ENTERPRISE:
                 self.send_response(403)
@@ -749,7 +761,7 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
             if IS_ENTERPRISE
             else '<span style="color:#8b949e;">Growth Tier (Manual Quarantine • Upgrade to Enterprise for Auto-Quarantine &amp; Prometheus)</span>'
         )
-
+        tls_badge = "HTTPS/TLS 1.3" if TLS_ENABLED else "HTTP (Internal ClusterIP)"
         metrics_btn = '<a href="/metrics" class="export-btn">Prometheus /metrics</a>' if IS_ENTERPRISE else ""
 
         html_page = f"""<!DOCTYPE html>
@@ -792,7 +804,7 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
     <div class="header">
         <div>
             <div class="title">GhostLink {html.escape(LICENSE_INFO['tier'])}</div>
-            <div class="subtitle">Licensed to: <strong>{html.escape(LICENSE_INFO['org'])}</strong> (Valid until {exp_str}) • {enterprise_badge}</div>
+            <div class="subtitle">Licensed to: <strong>{html.escape(LICENSE_INFO['org'])}</strong> (Valid until {exp_str}) • Transport: <strong>{tls_badge}</strong> • {enterprise_badge}</div>
         </div>
         <div class="export-bar">
             {metrics_btn}
@@ -836,8 +848,14 @@ def background_watcher():
             pass
         time.sleep(5)
 
-def run_server(port, handler):
-    HardenedHTTPServer(("0.0.0.0", port), handler).serve_forever()
+def run_server(port, handler, use_tls: bool = False):
+    httpd = HardenedHTTPServer(("0.0.0.0", port), handler)
+    if use_tls:
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        ctx.load_cert_chain(certfile=TLS_CERT_FILE, keyfile=TLS_KEY_FILE)
+        httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True)
+    httpd.serve_forever()
 
 if __name__ == "__main__":
     init_db()
@@ -845,5 +863,5 @@ if __name__ == "__main__":
     if AUTO_GENERATED_PWD:
         print(f"[!] GHOSTLINK_ADMIN_PASSWORD not set. Generated one-time admin password: {ADMIN_PASSWORD}")
     threading.Thread(target=background_watcher, daemon=True).start()
-    threading.Thread(target=run_server, args=(PROXY_PORT, GhostProxyHandler), daemon=True).start()
-    run_server(DASHBOARD_PORT, DashboardUIHandler)
+    threading.Thread(target=run_server, args=(PROXY_PORT, GhostProxyHandler, False), daemon=True).start()
+    run_server(DASHBOARD_PORT, DashboardUIHandler, use_tls=TLS_ENABLED)

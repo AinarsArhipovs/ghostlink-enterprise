@@ -2,7 +2,7 @@ replicaCount: 1
 
 image:
   repository: ghcr.io/ainarsarhipovs/ghostlink-enterprise
-  tag: "1.5.0"
+  tag: "1.6.0"
   pullPolicy: IfNotPresent
 
 license:
@@ -11,6 +11,8 @@ license:
 security:
   adminPassword: "" # Leave blank to auto-generate a secure password in pod logs, or set explicitly
   retentionDays: 7
+  networkPolicy:
+    enabled: true
 
 slack:
   webhookUrl: "" # Customer supplies Slack Incoming Webhook URL
