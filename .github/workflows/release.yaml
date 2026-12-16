@@ -1,4 +1,4 @@
-name: Build, Scan & Publish GhostLink Enterprise
+name: Build, Scan, Sign & Publish GhostLink Enterprise
 
 on:
   push:
@@ -8,6 +8,7 @@ on:
 permissions:
   contents: read
   packages: write
+  id-token: write
 
 jobs:
   build-scan-and-push:
@@ -20,7 +21,7 @@ jobs:
         id: meta
         run: echo "VERSION=${GITHUB_REF#refs/tags/v}" >> $GITHUB_OUTPUT
 
-      - name: Build local Docker image for CVE scanning
+      - name: Build local Docker image for CVE scanning & SBOM
         uses: docker/build-push-action@v7
         with:
           context: .
@@ -28,7 +29,7 @@ jobs:
           load: true
           tags: ghcr.io/ainarsarhipovs/ghostlink-enterprise:${{ steps.meta.outputs.VERSION }}
 
-      - name: Run Trivy Vulnerability Scanner (Fail on CRITICAL CVEs)
+      - name: Run Trivy Vulnerability Scanner & Generate SBOM
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -36,6 +37,7 @@ jobs:
           tar -xzf trivy.tar.gz trivy
           sudo mv trivy /usr/local/bin/trivy
           trivy image --exit-code 1 --ignore-unfixed --severity CRITICAL ghcr.io/ainarsarhipovs/ghostlink-enterprise:${{ steps.meta.outputs.VERSION }}
+          trivy image --format cyclonedx --output sbom.cdx.json ghcr.io/ainarsarhipovs/ghostlink-enterprise:${{ steps.meta.outputs.VERSION }}
 
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@v4
@@ -45,6 +47,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Push verified Docker image to registry
+        id: push
         uses: docker/build-push-action@v7
         with:
           context: .
@@ -53,6 +56,16 @@ jobs:
           tags: |
             ghcr.io/ainarsarhipovs/ghostlink-enterprise:${{ steps.meta.outputs.VERSION }}
             ghcr.io/ainarsarhipovs/ghostlink-enterprise:latest
+
+      - name: Sign container image & attach SBOM via Sigstore Cosign
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release download --repo sigstore/cosign --pattern "cosign-linux-amd64" -O cosign
+          chmod +x cosign
+          sudo mv cosign /usr/local/bin/cosign
+          cosign sign --yes ghcr.io/ainarsarhipovs/ghostlink-enterprise@${{ steps.push.outputs.digest }}
+          cosign attest --yes --predicate sbom.cdx.json --type cyclonedx ghcr.io/ainarsarhipovs/ghostlink-enterprise@${{ steps.push.outputs.digest }}
 
       - name: Install Helm
         uses: azure/setup-helm@v4

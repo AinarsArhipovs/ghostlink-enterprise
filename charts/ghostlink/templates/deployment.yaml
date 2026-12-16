@@ -1,3 +1,4 @@
+{{- $secretName := default (printf "%s-secrets" .Release.Name) .Values.security.existingSecret -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -38,23 +39,26 @@ spec:
             - name: GHOSTLINK_LICENSE_KEY
               valueFrom:
                 secretKeyRef:
-                  name: {{ .Release.Name }}-secrets
+                  name: {{ $secretName }}
                   key: license-key
             - name: GHOSTLINK_SLACK_WEBHOOK
               valueFrom:
                 secretKeyRef:
-                  name: {{ .Release.Name }}-secrets
+                  name: {{ $secretName }}
                   key: slack-webhook
+                  optional: true
             - name: GHOSTLINK_ADMIN_PASSWORD
               valueFrom:
                 secretKeyRef:
-                  name: {{ .Release.Name }}-secrets
+                  name: {{ $secretName }}
                   key: admin-password
+                  optional: true
             - name: GHOSTLINK_DB_ENCRYPTION_KEY
               valueFrom:
                 secretKeyRef:
-                  name: {{ .Release.Name }}-secrets
+                  name: {{ $secretName }}
                   key: db-encryption-key
+                  optional: true
           livenessProbe:
             httpGet:
               path: /healthz

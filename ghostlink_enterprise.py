@@ -59,6 +59,7 @@ else:
 
 TLS_CERT_FILE = os.environ.get("GHOSTLINK_TLS_CERT", "")
 TLS_KEY_FILE = os.environ.get("GHOSTLINK_TLS_KEY", "")
+MTLS_CA_FILE = os.environ.get("GHOSTLINK_MTLS_CA_CERT", "")
 TLS_ENABLED = bool(TLS_CERT_FILE and TLS_KEY_FILE)
 
 _RAW_SLACK_WEBHOOK = os.environ.get("GHOSTLINK_SLACK_WEBHOOK", "").strip()
@@ -252,6 +253,12 @@ LICENSE_INFO = validate_license(LICENSE_KEY)
 IS_ENTERPRISE = LICENSE_INFO["tier"] == "ENTERPRISE"
 AUTO_QUARANTINE_ACTIVE = IS_ENTERPRISE and AUTO_QUARANTINE_REQUESTED
 
+if MTLS_CA_FILE and not IS_ENTERPRISE:
+    print("[FATAL] Mutual TLS (GHOSTLINK_MTLS_CA_CERT) requires a GhostLink ENTERPRISE license.")
+    sys.exit(1)
+
+MTLS_ENABLED = bool(TLS_ENABLED and MTLS_CA_FILE and IS_ENTERPRISE)
+
 def resolve_caller_identity(client_ip: str, user_agent: str = "") -> str:
     if client_ip in ("127.0.0.1", "::1"):
         workload = os.environ.get("POD_NAME", "local-sidecar-pod")
@@ -411,7 +418,6 @@ def extract_tls_sni(client_hello: bytes) -> str:
     return ""
 
 def handle_transparent_tls_client(client_sock: socket.socket, client_addr: tuple):
-    """Hardened transparent TLS handler with dual IP/SNI SSRF checks and semaphore release."""
     client_sock.settimeout(15)
     client_ip = client_addr[0]
     caller = resolve_caller_identity(client_ip, "Transparent-Sidecar")
@@ -436,7 +442,6 @@ def handle_transparent_tls_client(client_sock: socket.socket, client_addr: tuple
             log_request(target_label, "TRANSPARENT_TLS", caller, 200, b"QUARANTINED")
             return
 
-        # Dual SSRF check on both kernel destination IP and TLS SNI hostname
         if is_blocked_destination(connect_target) or (sni_host and is_blocked_destination(sni_host)):
             security_audit_log("SSRF_BLOCKED", f"Blocked transparent TLS to {target_label} ({connect_target})", client_ip)
             return
@@ -476,7 +481,6 @@ def handle_transparent_tls_client(client_sock: socket.socket, client_addr: tuple
         _TLS_TUNNEL_SEMAPHORE.release()
 
 def start_transparent_tls_listener():
-    """Binds strictly to 127.0.0.1 with bounded concurrency semaphore (max 64 tunnels)."""
     srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     srv.bind(("127.0.0.1", TRANSPARENT_TLS_PORT))
@@ -930,9 +934,9 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
             rows_html = '<tr><td colspan="7" style="text-align:center;color:#8b949e;padding:24px;">Awaiting outbound proxy or transparent sidecar traffic...</td></tr>'
 
         enterprise_badge = (
-            f'<span style="color:#3fb950;">Auto-Quarantine: ON (&ge;{AUTO_QUARANTINE_MIN_CALLS} calls) • /metrics: ACTIVE</span>'
+            f'<span style="color:#3fb950;">Auto-Quarantine: ON • /metrics: ACTIVE • mTLS: {"ON" if MTLS_ENABLED else "READY"}</span>'
             if IS_ENTERPRISE
-            else '<span style="color:#8b949e;">Growth Tier (Manual Quarantine • Upgrade to Enterprise for Auto-Quarantine &amp; Prometheus)</span>'
+            else '<span style="color:#8b949e;">Growth Tier (Upgrade to Enterprise for Auto-Quarantine, Prometheus &amp; mTLS)</span>'
         )
         metrics_btn = '<a href="/metrics" class="export-btn">Prometheus /metrics</a>' if IS_ENTERPRISE else ""
 
@@ -976,7 +980,7 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
     <div class="header">
         <div>
             <div class="title">GhostLink {html.escape(LICENSE_INFO['tier'])}</div>
-            <div class="subtitle">Licensed to: <strong>{html.escape(LICENSE_INFO['org'])}</strong> (Valid until {exp_str}) • Sidecar: <strong>127.0.0.1:8890/8891</strong> • {enterprise_badge}</div>
+            <div class="subtitle">Licensed to: <strong>{html.escape(LICENSE_INFO['org'])}</strong> (Valid until {exp_str}) • Storage: <strong>{DB_KEY_MODE}</strong> • {enterprise_badge}</div>
         </div>
         <div class="export-bar">
             {metrics_btn}
@@ -1023,12 +1027,15 @@ def background_watcher():
             pass
         time.sleep(5)
 
-def run_server(port, handler, bind_addr: str = "0.0.0.0", use_tls: bool = False):
+def run_server(port, handler, bind_addr: str = "0.0.0.0", use_tls: bool = False, require_mtls: bool = False):
     httpd = HardenedHTTPServer((bind_addr, port), handler)
     if use_tls:
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         ctx.minimum_version = ssl.TLSVersion.TLSv1_2
         ctx.load_cert_chain(certfile=TLS_CERT_FILE, keyfile=TLS_KEY_FILE)
+        if require_mtls:
+            ctx.verify_mode = ssl.CERT_REQUIRED
+            ctx.load_verify_locations(cafile=MTLS_CA_FILE)
         httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True)
     httpd.serve_forever()
 
@@ -1036,11 +1043,11 @@ if __name__ == "__main__":
     init_db()
     print(f"[*] Asymmetric License Verified: {LICENSE_INFO['org']} ({LICENSE_INFO['tier']})")
     print(f"[*] Storage Encryption Active: {DB_KEY_MODE} ({DB_FILE})")
-    print(f"[*] Listeners: Proxy=0.0.0.0:8888 | UI=0.0.0.0:8889 | Sidecar=127.0.0.1:8890/8891")
+    print(f"[*] Listeners: Proxy=0.0.0.0:8888 | UI=0.0.0.0:8889 (mTLS={'ON' if MTLS_ENABLED else 'OFF'}) | Sidecar=127.0.0.1:8890/8891")
     if AUTO_GENERATED_PWD:
         print(f"[!] GHOSTLINK_ADMIN_PASSWORD not set. Generated one-time admin password: {ADMIN_PASSWORD}")
     threading.Thread(target=background_watcher, daemon=True).start()
-    threading.Thread(target=run_server, args=(PROXY_PORT, GhostProxyHandler, "0.0.0.0", False), daemon=True).start()
-    threading.Thread(target=run_server, args=(TRANSPARENT_HTTP_PORT, GhostProxyHandler, "127.0.0.1", False), daemon=True).start()
+    threading.Thread(target=run_server, args=(PROXY_PORT, GhostProxyHandler, "0.0.0.0", False, False), daemon=True).start()
+    threading.Thread(target=run_server, args=(TRANSPARENT_HTTP_PORT, GhostProxyHandler, "127.0.0.1", False, False), daemon=True).start()
     threading.Thread(target=start_transparent_tls_listener, daemon=True).start()
-    run_server(DASHBOARD_PORT, DashboardUIHandler, bind_addr="0.0.0.0", use_tls=TLS_ENABLED)
+    run_server(DASHBOARD_PORT, DashboardUIHandler, bind_addr="0.0.0.0", use_tls=TLS_ENABLED, require_mtls=MTLS_ENABLED)
