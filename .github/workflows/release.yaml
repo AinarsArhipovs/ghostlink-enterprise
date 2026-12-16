@@ -29,8 +29,12 @@ jobs:
           tags: ghcr.io/ainarsarhipovs/ghostlink-enterprise:${{ steps.meta.outputs.VERSION }}
 
       - name: Run Trivy Vulnerability Scanner (Fail on CRITICAL CVEs)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          curl -sfL https://githubusercontent.com | sudo sh -s -- -b /usr/local/bin
+          gh release download --repo aquasecurity/trivy --pattern "*Linux-64bit.tar.gz" -O trivy.tar.gz
+          tar -xzf trivy.tar.gz trivy
+          sudo mv trivy /usr/local/bin/trivy
           trivy image --exit-code 1 --ignore-unfixed --severity CRITICAL ghcr.io/ainarsarhipovs/ghostlink-enterprise:${{ steps.meta.outputs.VERSION }}
 
       - name: Log in to GitHub Container Registry
