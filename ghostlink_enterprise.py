@@ -68,15 +68,24 @@ def validate_license(key: str) -> dict:
 LICENSE_INFO = validate_license(LICENSE_KEY)
 
 def is_blocked_destination(hostname: str) -> bool:
-    """Blocks SSRF against cloud metadata endpoints (169.254.169.254) and loopback."""
+    """Blocks IPv4 & IPv6 SSRF against cloud metadata, loopback, and private RFC1918 ranges."""
     if ALLOW_PRIVATE_TARGETS:
         return False
     try:
-        resolved_ip = socket.gethostbyname(hostname)
-        ip_obj = ipaddress.ip_address(resolved_ip)
-        return ip_obj.is_loopback or ip_obj.is_link_local or ip_obj.is_reserved
-    except Exception:
+        for info in socket.getaddrinfo(hostname, None):
+            ip_str = info[4][0].split("%")[0]
+            ip_obj = ipaddress.ip_address(ip_str)
+            if (
+                ip_obj.is_private
+                or ip_obj.is_loopback
+                or ip_obj.is_link_local
+                or ip_obj.is_reserved
+                or ip_obj.is_multicast
+            ):
+                return True
         return False
+    except Exception:
+        return True  # Fail closed if DNS resolution fails suspiciously
 
 def init_db():
     db_dir = os.path.dirname(DB_FILE)
@@ -166,6 +175,8 @@ def log_request(endpoint, method, status_code, body_bytes):
     conn.close()
 
 class GhostProxyHandler(BaseHTTPRequestHandler):
+    timeout = 15  # Prevents Slowloris idle connection exhaustion
+
     def _is_proxy_authorized(self) -> bool:
         """Prevents open-proxy abuse when GHOSTLINK_PROXY_TOKEN is configured."""
         if not PROXY_TOKEN:
@@ -333,6 +344,8 @@ def analyze_traffic():
     return report, round(total_annual_savings, 2), zombie_count, security_risks
 
 class DashboardUIHandler(BaseHTTPRequestHandler):
+    timeout = 15
+
     def _is_authenticated(self) -> bool:
         if not ADMIN_PASSWORD:
             return True
@@ -442,6 +455,10 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         pass
 
+class HardenedHTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+    request_queue_size = 64
+
 def background_watcher():
     last_purge = 0.0
     while True:
@@ -455,7 +472,7 @@ def background_watcher():
         time.sleep(5)
 
 def run_server(port, handler):
-    ThreadingHTTPServer(("0.0.0.0", port), handler).serve_forever()
+    HardenedHTTPServer(("0.0.0.0", port), handler).serve_forever()
 
 if __name__ == "__main__":
     init_db()
