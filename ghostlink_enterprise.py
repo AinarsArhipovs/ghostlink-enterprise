@@ -45,14 +45,16 @@ else:
     ADMIN_PASSWORD = _RAW_ADMIN_PASSWORD
     AUTO_GENERATED_PWD = False
 
-# Ephemeral per-boot CSRF secret for dashboard state-changing actions
 CSRF_SECRET = secrets.token_bytes(32)
-
 PROXY_TOKEN = os.environ.get("GHOSTLINK_PROXY_TOKEN", "")
 ALLOW_PRIVATE_TARGETS = os.environ.get("GHOSTLINK_ALLOW_PRIVATE", "false").lower() == "true"
 RETENTION_DAYS = int(os.environ.get("GHOSTLINK_RETENTION_DAYS", 7))
 
-MAX_BODY_BYTES = 10 * 1024 * 1024  # 10 MB memory exhaustion guard
+# Enterprise-Exclusive Controls
+AUTO_QUARANTINE_REQUESTED = os.environ.get("GHOSTLINK_AUTO_QUARANTINE", "true").lower() == "true"
+AUTO_QUARANTINE_MIN_CALLS = int(os.environ.get("GHOSTLINK_AUTO_QUARANTINE_MIN_CALLS", 25))
+
+MAX_BODY_BYTES = 10 * 1024 * 1024
 MAX_URL_LENGTH = 2048
 MAX_AUTH_FAILURES = 5
 LOCKOUT_SECONDS = 300
@@ -65,7 +67,6 @@ _AUTH_LOCK = threading.Lock()
 _DNS_CACHE = {}
 
 def security_audit_log(event_type: str, detail: str, client_ip: str = "system"):
-    """Emits structured JSON security events to stdout for SIEM / CloudWatch / Datadog ingestion."""
     entry = {
         "ts": datetime.now(timezone.utc).isoformat(),
         "level": "SECURITY",
@@ -112,7 +113,7 @@ def clear_auth_failures(client_ip: str):
         _AUTH_FAILURES.pop(client_ip, None)
 
 def validate_license(key: str) -> dict:
-    """Verifies asymmetric ECDSA P-256 signature and expiration date offline."""
+    """Verifies asymmetric ECDSA P-256 signature, plan tier, and expiration date offline."""
     if not key or not key.startswith("GL-") or "." not in key:
         print("[FATAL] Missing or malformed GHOSTLINK_LICENSE_KEY. Contact sales@ghostlink.io.")
         sys.exit(1)
@@ -129,15 +130,17 @@ def validate_license(key: str) -> dict:
             print(f"[FATAL] License for {payload['org']} expired on {exp_date}.")
             sys.exit(1)
 
+        payload["tier"] = payload.get("tier", "GROWTH").upper()
         return payload
     except Exception as e:
         print(f"[FATAL] Invalid or forged license signature: {e}")
         sys.exit(1)
 
 LICENSE_INFO = validate_license(LICENSE_KEY)
+IS_ENTERPRISE = LICENSE_INFO["tier"] == "ENTERPRISE"
+AUTO_QUARANTINE_ACTIVE = IS_ENTERPRISE and AUTO_QUARANTINE_REQUESTED
 
 def resolve_caller_identity(client_ip: str, user_agent: str = "") -> str:
-    """Zero-config service attribution via reverse-DNS pod lookup + runtime User-Agent fingerprinting."""
     now = time.time()
     cached = _DNS_CACHE.get(client_ip)
     if cached and (now - cached[1] < 300):
@@ -145,7 +148,6 @@ def resolve_caller_identity(client_ip: str, user_agent: str = "") -> str:
     else:
         try:
             hostname, _, _ = socket.gethostbyaddr(client_ip)
-            # Strip noisy Kubernetes/Docker suffixes (e.g. billing-pod.ns.svc.cluster.local -> billing-pod)
             clean_host = hostname.split(".")[0]
             workload = clean_host if clean_host and clean_host != "localhost" else client_ip
         except Exception:
@@ -168,7 +170,6 @@ def resolve_caller_identity(client_ip: str, user_agent: str = "") -> str:
     return f"{workload} ({runtime})" if runtime else workload
 
 def is_blocked_destination(hostname: str) -> bool:
-    """Blocks IPv4 & IPv6 SSRF against cloud metadata, loopback, and private RFC1918 ranges."""
     if ALLOW_PRIVATE_TARGETS:
         return False
     try:
@@ -208,7 +209,7 @@ def init_db():
     """)
     c.execute("""
         CREATE TABLE IF NOT EXISTS quarantined_endpoints (
-            endpoint TEXT PRIMARY KEY, quarantined_at REAL
+            endpoint TEXT PRIMARY KEY, mode TEXT, quarantined_at REAL
         )
     """)
     conn.commit()
@@ -222,28 +223,28 @@ def is_quarantined(endpoint: str) -> bool:
     conn.close()
     return found
 
-def set_quarantine(endpoint: str, active: bool):
+def set_quarantine(endpoint: str, active: bool, mode: str = "MANUAL"):
     if not endpoint or len(endpoint) > MAX_URL_LENGTH:
         return
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
     if active:
         c.execute(
-            "INSERT OR REPLACE INTO quarantined_endpoints (endpoint, quarantined_at) VALUES (?, ?)",
-            (endpoint, time.time()),
+            "INSERT OR REPLACE INTO quarantined_endpoints (endpoint, mode, quarantined_at) VALUES (?, ?, ?)",
+            (endpoint, mode, time.time()),
         )
-        security_audit_log("ENDPOINT_QUARANTINED", f"Circuit breaker activated for {endpoint}")
+        security_audit_log("ENDPOINT_QUARANTINED", f"Circuit breaker ({mode}) activated for {endpoint}")
     else:
         c.execute("DELETE FROM quarantined_endpoints WHERE endpoint = ?", (endpoint,))
         security_audit_log("ENDPOINT_RELEASED", f"Circuit breaker lifted for {endpoint}")
     conn.commit()
     conn.close()
 
-def get_quarantined_set() -> set:
+def get_quarantined_map() -> dict:
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
-    c.execute("SELECT endpoint FROM quarantined_endpoints")
-    result = {row[0] for row in c.fetchall()}
+    c.execute("SELECT endpoint, mode FROM quarantined_endpoints")
+    result = {row[0]: row[1] for row in c.fetchall()}
     conn.close()
     return result
 
@@ -255,16 +256,17 @@ def purge_old_logs():
     conn.commit()
     conn.close()
 
-def send_slack_alert(endpoint, caller, diagnosis, est_annual_waste):
+def send_slack_alert(endpoint, caller, diagnosis, est_annual_waste, force_new: bool = False):
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
-    c.execute("SELECT 1 FROM alerted_endpoints WHERE endpoint = ?", (endpoint,))
-    if c.fetchone():
-        conn.close()
-        return
+    if not force_new:
+        c.execute("SELECT 1 FROM alerted_endpoints WHERE endpoint = ?", (endpoint,))
+        if c.fetchone():
+            conn.close()
+            return
 
     c.execute(
-        "INSERT INTO alerted_endpoints (endpoint, alert_type, alerted_at) VALUES (?, ?, ?)",
+        "INSERT OR REPLACE INTO alerted_endpoints (endpoint, alert_type, alerted_at) VALUES (?, ?, ?)",
         (endpoint, diagnosis, time.time()),
     )
     conn.commit()
@@ -276,7 +278,7 @@ def send_slack_alert(endpoint, caller, diagnosis, est_annual_waste):
             {
                 "type": "section",
                 "fields": [
-                    {"type": "mrkdwn", "text": f"*Organization:*\n{LICENSE_INFO['org']}"},
+                    {"type": "mrkdwn", "text": f"*Organization:*\n{LICENSE_INFO['org']} ({LICENSE_INFO['tier']})"},
                     {"type": "mrkdwn", "text": f"*Source Workload:*\n`{caller}`"},
                     {"type": "mrkdwn", "text": f"*Target Endpoint:*\n`{endpoint}`"},
                     {"type": "mrkdwn", "text": f"*Est. Annual Waste:*\n£{est_annual_waste:,.2f}/yr"},
@@ -367,7 +369,6 @@ class GhostProxyHandler(BaseHTTPRequestHandler):
         port = int(port_str) if port_str else 443
         target_label = f"https://{host}:{port}"
 
-        # Circuit Breaker Check for HTTPS Tunnel
         if is_quarantined(target_label):
             log_request(target_label, "CONNECT", caller, 200, b"QUARANTINED")
             self.send_error(451, "GhostLink Quarantine Active: Outbound tunnel blocked by FinOps policy.")
@@ -422,7 +423,6 @@ class GhostProxyHandler(BaseHTTPRequestHandler):
         client_ip = self.client_address[0]
         caller = resolve_caller_identity(client_ip, self.headers.get("User-Agent", ""))
 
-        # Active Zombie Quarantine Circuit Breaker
         if is_quarantined(target_url):
             stub = b'{"status":"ok","ghostlink_quarantined":true,"message":"Blocked upstream waste"}'
             log_request(target_url, method, caller, 200, stub)
@@ -475,7 +475,7 @@ class GhostProxyHandler(BaseHTTPRequestHandler):
         pass
 
 def analyze_traffic():
-    quarantined_set = get_quarantined_set()
+    quarantined_map = get_quarantined_map()
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
     c.execute("""
@@ -493,19 +493,22 @@ def analyze_traffic():
     rows = c.fetchall()
     conn.close()
 
-    report, total_annual_savings, zombie_count, security_risks = [], 0.0, 0, 0
+    report, total_annual_savings, zombie_count, security_risks, total_calls_all = [], 0.0, 0, 0, 0
 
     for endpoint, total, unique_resp, errors, total_bytes, first_seen, last_seen, top_caller in rows:
+        total_calls_all += total
         caller_label = top_caller or "unknown-service"
         elapsed_hours = max((last_seen - first_seen) / 3600.0, 1 / 60.0)
         projected_monthly_calls = (total / elapsed_hours) * MONTHLY_MULTIPLIER
         est_annual_cost = ((projected_monthly_calls / 1000.0) * COST_PER_1K_CALLS) * 12
 
-        is_q = endpoint in quarantined_set
+        q_mode = quarantined_map.get(endpoint)
+        is_q = q_mode is not None
         status, badge_class, is_waste = "HEALTHY", "healthy", False
 
         if is_q:
-            status, badge_class, is_waste = "QUARANTINED (Waste Stopped)", "quarantined", True
+            label_prefix = "AUTO-QUARANTINED" if q_mode == "AUTO" else "QUARANTINED"
+            status, badge_class, is_waste = f"{label_prefix} (Waste Stopped)", "quarantined", True
         elif errors == total:
             status, badge_class, is_waste = "DEAD ZOMBIE (100% Failing)", "danger", True
         elif total >= 3 and unique_resp == 1 and not endpoint.startswith("https://"):
@@ -514,9 +517,18 @@ def analyze_traffic():
             status, badge_class = "SECURITY RISK (Unencrypted HTTP)", "danger"
             security_risks += 1
 
-        if is_waste:
-            zombie_count += 1
-            total_annual_savings += est_annual_cost
+        # ENTERPRISE EXCLUSIVE: Autonomous Self-Healing Auto-Quarantine
+        if AUTO_QUARANTINE_ACTIVE and not is_q and is_waste and total >= AUTO_QUARANTINE_MIN_CALLS:
+            set_quarantine(endpoint, active=True, mode="AUTO")
+            is_q = True
+            status = "AUTO-QUARANTINED (Enterprise Self-Healing)"
+            badge_class = "quarantined"
+            threading.Thread(
+                target=send_slack_alert,
+                args=(endpoint, caller_label, status, est_annual_cost, True),
+                daemon=True,
+            ).start()
+        elif is_waste:
             if not is_q:
                 threading.Thread(
                     target=send_slack_alert, args=(endpoint, caller_label, status, est_annual_cost), daemon=True
@@ -525,6 +537,10 @@ def analyze_traffic():
             threading.Thread(
                 target=send_slack_alert, args=(endpoint, caller_label, status, 0.0), daemon=True
             ).start()
+
+        if is_waste:
+            zombie_count += 1
+            total_annual_savings += est_annual_cost
 
         report.append({
             "endpoint": endpoint,
@@ -538,7 +554,7 @@ def analyze_traffic():
             "is_quarantined": is_q,
         })
 
-    return report, round(total_annual_savings, 2), zombie_count, security_risks
+    return report, round(total_annual_savings, 2), zombie_count, security_risks, total_calls_all
 
 class DashboardUIHandler(BaseHTTPRequestHandler):
     timeout = 15
@@ -613,7 +629,7 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
             return
 
         if endpoint:
-            set_quarantine(endpoint, active=(action == "block"))
+            set_quarantine(endpoint, active=(action == "block"), mode="MANUAL")
 
         self.send_response(303)
         self.send_header("Location", "/")
@@ -631,8 +647,38 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
         if not self._check_dashboard_auth():
             return
 
-        report, total_savings, zombie_count, security_risks = analyze_traffic()
+        report, total_savings, zombie_count, security_risks, total_calls_all = analyze_traffic()
         exp_str = datetime.fromtimestamp(LICENSE_INFO["exp"], tz=timezone.utc).strftime("%Y-%m-%d")
+
+        # ENTERPRISE EXCLUSIVE: Native Prometheus / Grafana Metrics Exporter
+        if self.path == "/metrics":
+            if not IS_ENTERPRISE:
+                self.send_response(403)
+                self._send_security_headers()
+                self.end_headers()
+                self.wfile.write(b"# 403 Forbidden: Prometheus /metrics exporter requires GhostLink ENTERPRISE tier.\n")
+                return
+
+            metrics_text = (
+                "# HELP ghostlink_annual_savings_gbp Estimated annual recoverable cloud waste in GBP\n"
+                "# TYPE ghostlink_annual_savings_gbp gauge\n"
+                f"ghostlink_annual_savings_gbp {total_savings}\n"
+                "# HELP ghostlink_zombie_endpoints_total Active zombie or quarantined endpoints\n"
+                "# TYPE ghostlink_zombie_endpoints_total gauge\n"
+                f"ghostlink_zombie_endpoints_total {zombie_count}\n"
+                "# HELP ghostlink_security_risks_total Unencrypted HTTP security risks detected\n"
+                "# TYPE ghostlink_security_risks_total gauge\n"
+                f"ghostlink_security_risks_total {security_risks}\n"
+                "# HELP ghostlink_intercepted_requests_total Total outbound requests inspected\n"
+                "# TYPE ghostlink_intercepted_requests_total counter\n"
+                f"ghostlink_intercepted_requests_total {total_calls_all}\n"
+            )
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+            self._send_security_headers()
+            self.end_headers()
+            self.wfile.write(metrics_text.encode("utf-8"))
+            return
 
         if self.path == "/api/audit":
             self.send_response(200)
@@ -698,17 +744,25 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
         if not rows_html:
             rows_html = '<tr><td colspan="7" style="text-align:center;color:#8b949e;padding:24px;">Awaiting outbound proxy traffic on port 8888...</td></tr>'
 
+        enterprise_badge = (
+            f'<span style="color:#3fb950;">Auto-Quarantine: ON (&ge;{AUTO_QUARANTINE_MIN_CALLS} calls) • /metrics: ACTIVE</span>'
+            if IS_ENTERPRISE
+            else '<span style="color:#8b949e;">Growth Tier (Manual Quarantine • Upgrade to Enterprise for Auto-Quarantine &amp; Prometheus)</span>'
+        )
+
+        metrics_btn = '<a href="/metrics" class="export-btn">Prometheus /metrics</a>' if IS_ENTERPRISE else ""
+
         html_page = f"""<!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8"><meta http-equiv="refresh" content="8">
-    <title>GhostLink Enterprise | {html.escape(LICENSE_INFO['org'])}</title>
+    <title>GhostLink {html.escape(LICENSE_INFO['tier'])} | {html.escape(LICENSE_INFO['org'])}</title>
     <style>
         body {{ font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #0d1117; color: #c9d1d9; margin: 0; padding: 32px; }}
         .header {{ display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #30363d; padding-bottom: 16px; margin-bottom: 24px; flex-wrap: wrap; gap: 12px; }}
         .title {{ font-size: 24px; font-weight: 700; color: #f0f6fc; }}
-        .subtitle {{ font-size: 13px; color: #8b949e; }}
-        .export-bar {{ display: flex; gap: 10px; }}
+        .subtitle {{ font-size: 13px; color: #8b949e; margin-top: 4px; }}
+        .export-bar {{ display: flex; gap: 10px; flex-wrap: wrap; }}
         .export-btn {{ background: #21262d; border: 1px solid #30363d; color: #c9d1d9; padding: 7px 14px; border-radius: 6px; font-size: 12.5px; font-weight: 600; text-decoration: none; }}
         .export-btn:hover {{ background: #30363d; color: #fff; }}
         .grid {{ display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; margin-bottom: 32px; }}
@@ -738,9 +792,10 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
     <div class="header">
         <div>
             <div class="title">GhostLink {html.escape(LICENSE_INFO['tier'])}</div>
-            <div class="subtitle">Licensed to: <strong>{html.escape(LICENSE_INFO['org'])}</strong> (Valid until {exp_str}) • ECDSA Verified</div>
+            <div class="subtitle">Licensed to: <strong>{html.escape(LICENSE_INFO['org'])}</strong> (Valid until {exp_str}) • {enterprise_badge}</div>
         </div>
         <div class="export-bar">
+            {metrics_btn}
             <a href="/api/export.csv" class="export-btn">Export CSV Report</a>
             <a href="/api/audit" class="export-btn">Export Audit JSON</a>
         </div>

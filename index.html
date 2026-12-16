@@ -201,12 +201,14 @@
         .mini-kpi span { font-size: 10.5px; color: var(--muted); text-transform: uppercase; display: block; }
         .mini-kpi strong { display: block; font-size: 20px; margin-top: 4px; }
         .table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
-        .mini-table { width: 100%; min-width: 540px; border-collapse: collapse; font-size: 13px; }
-        .mini-table th, .mini-table td { padding: 10px 12px; border-bottom: 1px solid #1f2937; text-align: left; }
-        .mini-table th { color: var(--muted); font-size: 11.5px; }
-        .pill-badge { padding: 3px 8px; border-radius: 99px; font-size: 11px; font-weight: 700; white-space: nowrap; }
+        .mini-table { width: 100%; min-width: 620px; border-collapse: collapse; font-size: 12.5px; }
+        .mini-table th, .mini-table td { padding: 10px 10px; border-bottom: 1px solid #1f2937; text-align: left; }
+        .mini-table th { color: var(--muted); font-size: 11px; }
+        .caller-pill { background: #1f2937; border: 1px solid #374151; padding: 2px 6px; border-radius: 4px; font-family: monospace; font-size: 11px; color: #e5e7eb; }
+        .pill-badge { padding: 3px 8px; border-radius: 99px; font-size: 10.5px; font-weight: 700; white-space: nowrap; }
         .b-danger { background: rgba(239, 68, 68, 0.15); color: #f87171; }
         .b-warn { background: rgba(245, 158, 11, 0.15); color: #fbbf24; }
+        .b-purple { background: rgba(163, 113, 247, 0.18); color: #d2a8ff; }
         .b-ok { background: rgba(16, 185, 129, 0.15); color: #34d399; }
 
         /* Slide 4: Slack UI */
@@ -305,7 +307,7 @@
     <section class="hero">
         <div class="pill">Zero-Code • Air-Gapped Ready • 10-Sec Helm Install</div>
         <h1>Stop Paying Cloud Bills for Zombie APIs &amp; Forgotten Cron Jobs</h1>
-        <p>GhostLink sits silently inside your Kubernetes cluster or VPC, detects dead endpoints and repetitive polling loops in real time, and alerts your FinOps team in Slack.</p>
+        <p>GhostLink sits silently inside your Kubernetes cluster or VPC, attributes dead endpoints to exact microservices, and quarantines wasted cloud spend automatically.</p>
         <div class="hero-ctas">
             <a href="#pricing" class="btn btn-primary">Deploy GhostLink Today →</a>
             <a href="#calculator" class="btn btn-outline">Calculate Your Cloud Waste</a>
@@ -320,11 +322,11 @@
                 </button>
                 <button class="slide-tab" onclick="goToSlide(1)">
                     <span class="slide-tab-num">Step 02</span>
-                    <span class="slide-tab-title">Silent Inspection</span>
+                    <span class="slide-tab-title">Caller Attribution</span>
                 </button>
                 <button class="slide-tab" onclick="goToSlide(2)">
                     <span class="slide-tab-num">Step 03</span>
-                    <span class="slide-tab-title">Executive FinOps UI</span>
+                    <span class="slide-tab-title">Zombie Quarantine</span>
                 </button>
                 <button class="slide-tab" onclick="goToSlide(3)">
                     <span class="slide-tab-num">Step 04</span>
@@ -341,47 +343,47 @@
                 <!-- SLIDE 1: DEPLOYMENT -->
                 <div class="slide active" data-title="bash — prod-k8s-cluster" data-caption="Install GhostLink into Kubernetes or Docker in 10 seconds. No SDKs, code edits, or microservice restarts needed.">
                     <div class="mono-scroll">
-                        <div class="mono"><span class="dim"># 1. Install GhostLink via Helm with your offline license key</span>
+                        <div class="mono"><span class="dim"># 1. Install GhostLink via Helm with your ECDSA license key</span>
 <span class="cmd">$</span> helm install ghostlink oci://ghcr.io/ainarsarhipovs/charts/ghostlink \
   --set license.key="GL-eyJvcmciOiJBY21lIExpbWl0ZWQifQ..." \
-  --set slack.webhookUrl="https://slack.com"
+  --set slack.webhookUrl="https://slack.com" \
+  --set security.adminPassword="StrongFinOpsPassword2026"
 
-<span class="ok">[✓] Release "ghostlink" has been deployed to namespace "finops".</span>
-<span class="ok">[✓] License Verified: Acme FinTech Ltd (ENTERPRISE — Valid 365 days)</span>
-<span class="ok">[✓] Transparent Egress Proxy listening on :8888</span>
-<span class="ok">[✓] Executive Web Dashboard active on :8889</span></div>
+<span class="ok">[✓] Release "ghostlink" deployed to namespace "finops" (Restricted Pod Security).</span>
+<span class="ok">[✓] Asymmetric License Verified: Acme FinTech Ltd (ENTERPRISE)</span>
+<span class="ok">[✓] Autonomous Auto-Quarantine &amp; Prometheus /metrics ACTIVE</span></div>
                     </div>
                 </div>
 
-                <!-- SLIDE 2: TRAFFIC INSPECTION -->
-                <div class="slide" data-title="architecture — live egress inspection" data-caption="GhostLink hashes response payloads in memory—catching 404/500 dead endpoints and identical polling loops without storing PII.">
+                <!-- SLIDE 2: CALLER ATTRIBUTION -->
+                <div class="slide" data-title="architecture — zero-config caller attribution" data-caption="GhostLink resolves internal pod hostnames and runtime User-Agents automatically—pinpointing the exact offending service with zero code changes.">
                     <div class="flow-grid">
                         <div class="flow-box">
                             <div style="font-size:24px;">⚙️</div>
-                            <strong>Legacy Cron &amp; Pods</strong>
-                            <p style="font-size:12px;color:var(--muted);margin-top:4px;">Outbound HTTP/S requests routed via <code>HTTP_PROXY</code></p>
+                            <strong>billing-cron-pod</strong>
+                            <p style="font-size:12px;color:var(--muted);margin-top:4px;">Outbound requests routed via <code>HTTP_PROXY</code></p>
                         </div>
                         <div class="flow-arrow">→</div>
                         <div class="flow-box highlight">
                             <div style="font-size:24px;">👻</div>
                             <strong>GhostLink Engine</strong>
-                            <p style="font-size:12px;color:#93c5fd;margin-top:4px;">SHA-256 payload fingerprinting + error velocity tracking</p>
-                            <span class="flow-tag b-warn">0.2ms Latency • Zero PII Stored</span>
+                            <p style="font-size:12px;color:#93c5fd;margin-top:4px;">Reverse-DNS pod lookup + SHA-256 payload fingerprinting</p>
+                            <span class="flow-tag b-warn">Zero PII Stored • SSRF Guarded</span>
                         </div>
                         <div class="flow-arrow">→</div>
                         <div class="flow-box">
                             <div style="font-size:24px;">☁️</div>
                             <strong>External &amp; Internal APIs</strong>
-                            <p style="font-size:12px;color:var(--muted);margin-top:4px;">Flags dead 404s, unencrypted HTTP, &amp; stale loops</p>
+                            <p style="font-size:12px;color:var(--muted);margin-top:4px;">Catches dead 404s, plain HTTP, &amp; stale loops</p>
                         </div>
                     </div>
                     <div style="margin-top:20px;background:#111827;border:1px solid #1f2937;border-radius:8px;padding:14px;font-size:13px;color:#d1d5db;">
-                        <strong>Detection Example:</strong> Service <code>order-worker-v1</code> called <code>https://legacy-crm.io</code> <strong>14,400 times today</strong> receiving the exact same <code>{"status":"ok"}</code> payload hash every time.
+                        <strong>Zero-Config Attribution:</strong> Automatically identifies <code>billing-cron-pod (Python)</code> calling <code>https://legacy-crm.io</code> <strong>14,400 times/day</strong> with identical responses.
                     </div>
                 </div>
 
-                <!-- SLIDE 3: WEB UI DASHBOARD -->
-                <div class="slide" data-title="http://ghostlink.internal:8889 — Executive Dashboard" data-caption="CFOs and Platform Leads get a live breakdown of recoverable annual cloud spend across every service.">
+                <!-- SLIDE 3: WEB UI & ZOMBIE QUARANTINE -->
+                <div class="slide" data-title="http://ghostlink.internal:8889 — Executive Dashboard" data-caption="Stop runaway cloud spend in 1 second with 1-click Zombie Quarantine (or Autonomous Auto-Quarantine on Enterprise) and export SOC2 CSV/JSON audits.">
                     <div class="mini-kpis">
                         <div class="mini-kpi"><span>Est. Annual Recoverable Waste</span><strong style="color:var(--accent);">£42,850.00</strong></div>
                         <div class="mini-kpi"><span>Zombie Endpoints Flagged</span><strong style="color:var(--primary);">4</strong></div>
@@ -390,30 +392,30 @@
                     <div class="table-scroll">
                         <table class="mini-table">
                             <thead>
-                                <tr><th>Destination Endpoint</th><th>Calls/Day</th><th>Est. Annual Waste</th><th>Automated Diagnosis</th></tr>
+                                <tr><th>Destination Endpoint</th><th>Primary Caller</th><th>Annual Waste</th><th>Diagnosis</th></tr>
                             </thead>
                             <tbody>
                                 <tr>
-                                    <td style="font-family:monospace;font-size:12px;color:#93c5fd;">https://billing-v1.internal</td>
-                                    <td>18,200</td>
+                                    <td style="font-family:monospace;font-size:11.5px;color:#93c5fd;">https://billing-v1.internal</td>
+                                    <td><span class="caller-pill">billing-worker (Python)</span></td>
                                     <td style="color:var(--accent);font-weight:700;">£24,100/yr</td>
-                                    <td><span class="pill-badge b-danger">DEAD ZOMBIE (100% 404)</span></td>
+                                    <td><span class="pill-badge b-purple">AUTO-QUARANTINED (Waste Stopped)</span></td>
                                 </tr>
                                 <tr>
-                                    <td style="font-family:monospace;font-size:12px;color:#93c5fd;">https://vendor-sync.com</td>
-                                    <td>14,400</td>
+                                    <td style="font-family:monospace;font-size:11.5px;color:#93c5fd;">https://vendor-sync.com</td>
+                                    <td><span class="caller-pill">order-sync (Node.js)</span></td>
                                     <td style="color:var(--accent);font-weight:700;">£18,750/yr</td>
                                     <td><span class="pill-badge b-warn">STALE ZOMBIE (Identical Loop)</span></td>
                                 </tr>
                                 <tr>
-                                    <td style="font-family:monospace;font-size:12px;color:#93c5fd;">http://partner-feed.io</td>
-                                    <td>640</td>
+                                    <td style="font-family:monospace;font-size:11.5px;color:#93c5fd;">http://partner-feed.io</td>
+                                    <td><span class="caller-pill">etl-runner (Go)</span></td>
                                     <td>—</td>
                                     <td><span class="pill-badge b-danger">SECURITY RISK (Plain HTTP)</span></td>
                                 </tr>
                                 <tr>
-                                    <td style="font-family:monospace;font-size:12px;color:#93c5fd;">https://stripe.com</td>
-                                    <td>9,120</td>
+                                    <td style="font-family:monospace;font-size:11.5px;color:#93c5fd;">https://stripe.com</td>
+                                    <td><span class="caller-pill">checkout-api (Python)</span></td>
                                     <td>—</td>
                                     <td><span class="pill-badge b-ok">HEALTHY</span></td>
                                 </tr>
@@ -423,7 +425,7 @@
                 </div>
 
                 <!-- SLIDE 4: SLACK ALERT -->
-                <div class="slide" data-title="Slack — #finops-alerts" data-caption="Engineers receive actionable Block Kit alerts in Slack the moment a new zombie loop or security leak starts.">
+                <div class="slide" data-title="Slack — #finops-alerts" data-caption="Engineers receive actionable Block Kit alerts in Slack naming the exact source workload, target endpoint, and annual waste saved.">
                     <div class="slack-card">
                         <div class="slack-header">
                             <div class="slack-avatar">👻</div>
@@ -435,10 +437,10 @@
                         <div class="slack-attachment">
                             <div style="font-weight:700;font-size:14.5px;margin-bottom:6px;">👻 GhostLink FinOps &amp; Security Alert</div>
                             <div class="slack-fields">
-                                <div><strong style="color:#9ca3af;">Organization:</strong><br>Acme FinTech Ltd</div>
+                                <div><strong style="color:#9ca3af;">Source Workload:</strong><br><code style="color:#93c5fd;">billing-worker (Python)</code></div>
                                 <div><strong style="color:#9ca3af;">Est. Annual Waste:</strong><br><span style="color:#34d399;font-weight:700;">£24,100.00 / yr</span></div>
-                                <div style="grid-column: 1 / -1;"><strong style="color:#9ca3af;">Endpoint:</strong><br><code class="slack-code">https://billing-v1.internal</code></div>
-                                <div style="grid-column: 1 / -1;"><strong style="color:#9ca3af;">Diagnosis:</strong><br>DEAD ZOMBIE (100% Failing — 18,200 consecutive HTTP 404 responses)</div>
+                                <div style="grid-column: 1 / -1;"><strong style="color:#9ca3af;">Target Endpoint:</strong><br><code class="slack-code">https://billing-v1.internal</code></div>
+                                <div style="grid-column: 1 / -1;"><strong style="color:#9ca3af;">Diagnosis:</strong><br>AUTO-QUARANTINED (Enterprise Self-Healing — Blocked 18,200 consecutive 404 calls)</div>
                             </div>
                         </div>
                     </div>
@@ -458,21 +460,21 @@
     <!-- HOW IT WORKS -->
     <section id="how-it-works" class="section">
         <div class="section-header">
-            <h2>Why Engineering &amp; FinOps Teams Buy GhostLink</h2>
-            <p>Heavy APM tools cost £50k/year and require SDK changes across dozens of repos. GhostLink works at the network layer in seconds.</p>
+            <h2>Detect, Attribute &amp; Quarantine Cloud Waste in Seconds</h2>
+            <p>Heavy APM tools cost £50k/year and require SDK changes across dozens of repos. GhostLink works at the network layer with zero code edits.</p>
         </div>
         <div class="grid-3">
             <div class="card">
-                <h3>1. Zero Code Changes</h3>
-                <p>Drop GhostLink in as a Docker container or Kubernetes Helm chart. Route outbound traffic via standard <code>HTTP_PROXY</code> environment variables—no SDKs or redeployments required.</p>
+                <h3>1. Zero-Config Caller Attribution</h3>
+                <p>Automatically resolves internal Kubernetes/Docker pod hostnames and runtime stacks—telling you the exact microservice responsible for every dead or looping API call.</p>
             </div>
             <div class="card">
-                <h3>2. Payload Hash Fingerprinting</h3>
-                <p>GhostLink hashes response bodies in memory without storing sensitive PII. When a forgotten microservice polls an endpoint returning identical data or 404/500 errors, it flags it immediately.</p>
+                <h3>2. Zombie Quarantine Circuit Breaker</h3>
+                <p>Cut runaway API bills in 1 click (or automatically 24/7 on Enterprise). GhostLink intercepts zombie requests locally and returns a clean stub before external charges accrue.</p>
             </div>
             <div class="card">
-                <h3>3. Instant Slack &amp; ROI Reports</h3>
-                <p>Every detected zombie endpoint calculates projected annual compute, NAT gateway, and third-party API waste—sending actionable alerts straight to your team's Slack channel.</p>
+                <h3>3. Air-Gapped &amp; Audit-Ready</h3>
+                <p>Zero PII ever touches disk. Export one-click CSV and JSON compliance reports for SOC2/ISO27001 audits, or stream live savings straight into Prometheus and Grafana.</p>
             </div>
         </div>
     </section>
@@ -519,13 +521,13 @@
         <div class="pricing-grid">
             <div class="price-card">
                 <h3>Growth Team</h3>
-                <p style="color: var(--muted); font-size: 14px;">For startups &amp; single-cluster deployments.</p>
+                <p style="color: var(--muted); font-size: 14px;">Full observability &amp; manual circuit breaking for growing teams.</p>
                 <div class="price">£1,490 <span>/ year</span></div>
                 <ul class="features">
                     <li>Up to 3 Production Clusters / Nodes</li>
-                    <li>Real-Time Executive Web UI</li>
-                    <li>Slack FinOps &amp; Security Alerts</li>
-                    <li>100% Air-Gapped Offline License Key</li>
+                    <li>Zero-Config Caller Attribution &amp; FinOps UI</li>
+                    <li>1-Click Manual Zombie Quarantine &amp; Slack Alerts</li>
+                    <li>CSV &amp; Audit JSON Compliance Exports</li>
                 </ul>
                 <a href="https://buy.stripe.com/8x2bIT8nN1GuetYdk0bo400" class="btn btn-outline" style="width: 100%;">Buy Growth License</a>
             </div>
@@ -533,12 +535,12 @@
             <div class="price-card featured">
                 <div class="badge-popular">MOST POPULAR</div>
                 <h3>Enterprise Unlimited</h3>
-                <p style="color: var(--muted); font-size: 14px;">For scaling engineering orgs &amp; multi-VPC setups.</p>
+                <p style="color: var(--muted); font-size: 14px;">Autonomous 24/7 budget protection &amp; observability integration.</p>
                 <div class="price">£3,990 <span>/ year</span></div>
                 <ul class="features">
-                    <li>Unlimited Kubernetes Clusters &amp; Nodes</li>
-                    <li>Kubernetes Helm Chart + Docker Registry Access</li>
-                    <li>Unencrypted HTTP Leak Compliance Auditing</li>
+                    <li>Unlimited Kubernetes Clusters &amp; VPCs</li>
+                    <li><strong>Autonomous Self-Healing Auto-Quarantine (24/7)</strong></li>
+                    <li><strong>Native Prometheus &amp; Grafana <code>/metrics</code> Exporter</strong></li>
                     <li>Priority Slack &amp; Engineering Onboarding</li>
                 </ul>
                 <a href="https://buy.stripe.com/aFadR17jJgBoadI5Rybo401" class="btn btn-primary" style="width: 100%;">Buy Enterprise License →</a>
@@ -552,7 +554,6 @@
 </div>
 
 <script>
-    // --- SLIDESHOW LOGIC ---
     let currentSlide = 0;
     const slides = document.querySelectorAll('.slide');
     const tabs = document.querySelectorAll('.slide-tab');
@@ -573,7 +574,6 @@
     function nextSlide() { goToSlide(currentSlide + 1); }
     function prevSlide() { goToSlide(currentSlide - 1); }
 
-    // --- ROI CALCULATOR LOGIC ---
     const callsSlider = document.getElementById('calls-slider');
     const wasteSlider = document.getElementById('waste-slider');
     const callsVal = document.getElementById('calls-val');
