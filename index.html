@@ -84,17 +84,17 @@
             margin-bottom: 20px;
         }
         h1 {
-            font-size: clamp(30px, 6vw, 58px);
+            font-size: clamp(30px, 6vw, 56px);
             font-weight: 800;
             line-height: 1.12;
             letter-spacing: -1.2px;
-            max-width: 860px;
+            max-width: 880px;
             margin: 0 auto 20px;
         }
         .hero p {
             font-size: clamp(16px, 2.5vw, 19px);
             color: var(--muted);
-            max-width: 650px;
+            max-width: 670px;
             margin: 0 auto 32px;
         }
         .hero-ctas { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
@@ -152,7 +152,7 @@
         .dot.r { background: #ef4444; } .dot.y { background: #f59e0b; } .dot.g { background: #10b981; }
         .window-title { font-size: 11px; color: var(--muted); font-family: monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-        .slide { display: none; padding: 24px; min-height: 320px; animation: fadeIn 0.3s ease; }
+        .slide { display: none; padding: 24px; min-height: 325px; animation: fadeIn 0.3s ease; }
         .slide.active { display: block; }
         @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
 
@@ -229,7 +229,7 @@
 
         /* Value Props Grid */
         .section { padding: 64px 0; border-top: 1px solid var(--border); }
-        .section-header { text-align: center; max-width: 650px; margin: 0 auto 44px; }
+        .section-header { text-align: center; max-width: 680px; margin: 0 auto 44px; }
         .section-header h2 { font-size: clamp(26px, 4vw, 34px); font-weight: 800; letter-spacing: -0.8px; margin-bottom: 12px; line-height: 1.2; }
         .section-header p { color: var(--muted); font-size: 16px; }
 
@@ -256,7 +256,7 @@
         .roi-number { font-size: clamp(36px, 6vw, 48px); font-weight: 800; color: var(--accent); margin: 8px 0; }
 
         /* Pricing */
-        .pricing-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 24px; max-width: 820px; margin: 0 auto; }
+        .pricing-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 24px; max-width: 860px; margin: 0 auto; }
         .price-card { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 32px 24px; position: relative; }
         .price-card.featured { border: 2px solid var(--primary); }
         .badge-popular {
@@ -296,7 +296,7 @@
         <div class="logo">👻 GhostLink <span style="color:var(--primary);font-size:11px;font-weight:700;">ENTERPRISE</span></div>
         <div class="nav-links">
             <a href="#showcase">Live Tour</a>
-            <a href="#how-it-works">How It Works</a>
+            <a href="#how-it-works">Architecture</a>
             <a href="#calculator">ROI Calculator</a>
             <a href="#pricing">Pricing</a>
             <a href="#pricing" class="btn btn-primary" style="padding: 8px 14px; font-size: 13.5px; min-height: 38px;">Get License</a>
@@ -305,9 +305,9 @@
 
     <!-- HERO -->
     <section class="hero">
-        <div class="pill">Zero-Code • Air-Gapped Ready • 10-Sec Helm Install</div>
+        <div class="pill">Kernel-Level Transparent Sidecar • AES-256-GCM Encrypted • Cosign Verified</div>
         <h1>Stop Paying Cloud Bills for Zombie APIs &amp; Forgotten Cron Jobs</h1>
-        <p>GhostLink sits silently inside your Kubernetes cluster or VPC, attributes dead endpoints to exact microservices, and quarantines wasted cloud spend automatically.</p>
+        <p>GhostLink intercepts outbound microservice traffic at the Linux kernel layer—even when apps ignore <code>HTTP_PROXY</code>—pinpoints offending workloads, and quarantines wasted cloud spend automatically.</p>
         <div class="hero-ctas">
             <a href="#pricing" class="btn btn-primary">Deploy GhostLink Today →</a>
             <a href="#calculator" class="btn btn-outline">Calculate Your Cloud Waste</a>
@@ -322,7 +322,7 @@
                 </button>
                 <button class="slide-tab" onclick="goToSlide(1)">
                     <span class="slide-tab-num">Step 02</span>
-                    <span class="slide-tab-title">Caller Attribution</span>
+                    <span class="slide-tab-title">Kernel Sidecar &amp; SNI</span>
                 </button>
                 <button class="slide-tab" onclick="goToSlide(2)">
                     <span class="slide-tab-num">Step 03</span>
@@ -341,34 +341,34 @@
                 </div>
 
                 <!-- SLIDE 1: DEPLOYMENT -->
-                <div class="slide active" data-title="bash — prod-k8s-cluster" data-caption="Install GhostLink into Kubernetes or Docker in 10 seconds. No SDKs, code edits, or microservice restarts needed.">
+                <div class="slide active" data-title="bash — prod-k8s-cluster" data-caption="Install GhostLink via Helm or inject our transparent iptables initContainer. Zero SDKs, code edits, or microservice restarts needed.">
                     <div class="mono-scroll">
-                        <div class="mono"><span class="dim"># 1. Install GhostLink via Helm with your ECDSA license key</span>
+                        <div class="mono"><span class="dim"># 1. Install GhostLink via Helm with ECDSA licensing &amp; AES-256-GCM storage</span>
 <span class="cmd">$</span> helm install ghostlink oci://ghcr.io/ainarsarhipovs/charts/ghostlink \
   --set license.key="GL-eyJvcmciOiJBY21lIExpbWl0ZWQifQ..." \
-  --set slack.webhookUrl="https://slack.com" \
-  --set security.adminPassword="StrongFinOpsPassword2026"
+  --set security.adminPassword="StrongFinOpsPassword2026" \
+  --set security.dbEncryptionKey="VaultDerivedSecretKey2026"
 
-<span class="ok">[✓] Release "ghostlink" deployed to namespace "finops" (Restricted Pod Security).</span>
 <span class="ok">[✓] Asymmetric License Verified: Acme FinTech Ltd (ENTERPRISE)</span>
-<span class="ok">[✓] Autonomous Auto-Quarantine &amp; Prometheus /metrics ACTIVE</span></div>
+<span class="ok">[✓] Storage Encryption Active: CUSTOMER-MANAGED AES-256-GCM</span>
+<span class="ok">[✓] Listeners: Proxy=:8888 | UI=:8889 (mTLS) | Sidecar=127.0.0.1:8890/8891</span></div>
                     </div>
                 </div>
 
-                <!-- SLIDE 2: CALLER ATTRIBUTION -->
-                <div class="slide" data-title="architecture — zero-config caller attribution" data-caption="GhostLink resolves internal pod hostnames and runtime User-Agents automatically—pinpointing the exact offending service with zero code changes.">
+                <!-- SLIDE 2: KERNEL SIDECAR & TLS SNI -->
+                <div class="slide" data-title="architecture — kernel iptables sidecar + TLS SNI" data-caption="Our ephemeral initContainer redirects outbound port 80 &amp; 443 traffic at the kernel level—catching Node.js, Go, and Rust apps that ignore HTTP_PROXY.">
                     <div class="flow-grid">
                         <div class="flow-box">
                             <div style="font-size:24px;">⚙️</div>
-                            <strong>billing-cron-pod</strong>
-                            <p style="font-size:12px;color:var(--muted);margin-top:4px;">Outbound requests routed via <code>HTTP_PROXY</code></p>
+                            <strong>Go / Node.js Pod</strong>
+                            <p style="font-size:12px;color:var(--muted);margin-top:4px;">Kernel <code>iptables</code> captures packets automatically</p>
                         </div>
                         <div class="flow-arrow">→</div>
                         <div class="flow-box highlight">
                             <div style="font-size:24px;">👻</div>
-                            <strong>GhostLink Engine</strong>
-                            <p style="font-size:12px;color:#93c5fd;margin-top:4px;">Reverse-DNS pod lookup + SHA-256 payload fingerprinting</p>
-                            <span class="flow-tag b-warn">Zero PII Stored • SSRF Guarded</span>
+                            <strong>GhostLink Sidecar</strong>
+                            <p style="font-size:12px;color:#93c5fd;margin-top:4px;">TLS ClientHello SNI inspection + SHA-256 fingerprinting</p>
+                            <span class="flow-tag b-warn">Zero PII • AES-256-GCM</span>
                         </div>
                         <div class="flow-arrow">→</div>
                         <div class="flow-box">
@@ -378,12 +378,12 @@
                         </div>
                     </div>
                     <div style="margin-top:20px;background:#111827;border:1px solid #1f2937;border-radius:8px;padding:14px;font-size:13px;color:#d1d5db;">
-                        <strong>Zero-Config Attribution:</strong> Automatically identifies <code>billing-cron-pod (Python)</code> calling <code>https://legacy-crm.io</code> <strong>14,400 times/day</strong> with identical responses.
+                        <strong>Zero Bypass Guarantee:</strong> Even if an application ignores <code>HTTP_PROXY</code>, kernel-level redirection captures every outbound call and attributes it to <code>billing-worker (Go)</code>.
                     </div>
                 </div>
 
                 <!-- SLIDE 3: WEB UI & ZOMBIE QUARANTINE -->
-                <div class="slide" data-title="http://ghostlink.internal:8889 — Executive Dashboard" data-caption="Stop runaway cloud spend in 1 second with 1-click Zombie Quarantine (or Autonomous Auto-Quarantine on Enterprise) and export SOC2 CSV/JSON audits.">
+                <div class="slide" data-title="https://ghostlink.internal:8889 — Executive Dashboard" data-caption="Stop runaway cloud spend in 1 second with 1-click Zombie Quarantine (or Autonomous 24/7 Auto-Quarantine on Enterprise) and export SOC2 CSV/JSON audits.">
                     <div class="mini-kpis">
                         <div class="mini-kpi"><span>Est. Annual Recoverable Waste</span><strong style="color:var(--accent);">£42,850.00</strong></div>
                         <div class="mini-kpi"><span>Zombie Endpoints Flagged</span><strong style="color:var(--primary);">4</strong></div>
@@ -397,7 +397,7 @@
                             <tbody>
                                 <tr>
                                     <td style="font-family:monospace;font-size:11.5px;color:#93c5fd;">https://billing-v1.internal</td>
-                                    <td><span class="caller-pill">billing-worker (Python)</span></td>
+                                    <td><span class="caller-pill">billing-worker (Go)</span></td>
                                     <td style="color:var(--accent);font-weight:700;">£24,100/yr</td>
                                     <td><span class="pill-badge b-purple">AUTO-QUARANTINED (Waste Stopped)</span></td>
                                 </tr>
@@ -409,7 +409,7 @@
                                 </tr>
                                 <tr>
                                     <td style="font-family:monospace;font-size:11.5px;color:#93c5fd;">http://partner-feed.io</td>
-                                    <td><span class="caller-pill">etl-runner (Go)</span></td>
+                                    <td><span class="caller-pill">etl-runner (Python)</span></td>
                                     <td>—</td>
                                     <td><span class="pill-badge b-danger">SECURITY RISK (Plain HTTP)</span></td>
                                 </tr>
@@ -425,7 +425,7 @@
                 </div>
 
                 <!-- SLIDE 4: SLACK ALERT -->
-                <div class="slide" data-title="Slack — #finops-alerts" data-caption="Engineers receive actionable Block Kit alerts in Slack naming the exact source workload, target endpoint, and annual waste saved.">
+                <div class="slide" data-title="Slack — #finops-alerts" data-caption="Engineers receive actionable Block Kit alerts in Slack naming the exact source workload, target endpoint, and annual waste stopped.">
                     <div class="slack-card">
                         <div class="slack-header">
                             <div class="slack-avatar">👻</div>
@@ -437,7 +437,7 @@
                         <div class="slack-attachment">
                             <div style="font-weight:700;font-size:14.5px;margin-bottom:6px;">👻 GhostLink FinOps &amp; Security Alert</div>
                             <div class="slack-fields">
-                                <div><strong style="color:#9ca3af;">Source Workload:</strong><br><code style="color:#93c5fd;">billing-worker (Python)</code></div>
+                                <div><strong style="color:#9ca3af;">Source Workload:</strong><br><code style="color:#93c5fd;">billing-worker (Go)</code></div>
                                 <div><strong style="color:#9ca3af;">Est. Annual Waste:</strong><br><span style="color:#34d399;font-weight:700;">£24,100.00 / yr</span></div>
                                 <div style="grid-column: 1 / -1;"><strong style="color:#9ca3af;">Target Endpoint:</strong><br><code class="slack-code">https://billing-v1.internal</code></div>
                                 <div style="grid-column: 1 / -1;"><strong style="color:#9ca3af;">Diagnosis:</strong><br>AUTO-QUARANTINED (Enterprise Self-Healing — Blocked 18,200 consecutive 404 calls)</div>
@@ -447,7 +447,7 @@
                 </div>
 
                 <div class="slide-caption">
-                    <p id="slide-caption-text">Install GhostLink into Kubernetes or Docker in 10 seconds. No SDKs, code edits, or microservice restarts needed.</p>
+                    <p id="slide-caption-text">Install GhostLink via Helm or inject our transparent iptables initContainer. Zero SDKs, code edits, or microservice restarts needed.</p>
                     <div class="slide-controls">
                         <button class="ctrl-btn" onclick="prevSlide()">← Prev</button>
                         <button class="ctrl-btn" onclick="nextSlide()">Next →</button>
@@ -460,21 +460,21 @@
     <!-- HOW IT WORKS -->
     <section id="how-it-works" class="section">
         <div class="section-header">
-            <h2>Detect, Attribute &amp; Quarantine Cloud Waste in Seconds</h2>
-            <p>Heavy APM tools cost £50k/year and require SDK changes across dozens of repos. GhostLink works at the network layer with zero code edits.</p>
+            <h2>Engineered for Zero-Trust Kubernetes &amp; FinOps Teams</h2>
+            <p>Heavy APM suites cost £50k/year and require invasive SDK instrumentation. GhostLink operates transparently at the kernel and proxy layer.</p>
         </div>
         <div class="grid-3">
             <div class="card">
-                <h3>1. Zero-Config Caller Attribution</h3>
-                <p>Automatically resolves internal Kubernetes/Docker pod hostnames and runtime stacks—telling you the exact microservice responsible for every dead or looping API call.</p>
+                <h3>1. Kernel-Level Transparent Sidecar</h3>
+                <p>Ephemeral <code>iptables</code> <code>initContainer</code> intercepts ports 80 &amp; 443 with TLS SNI inspection—catching Go, Node.js, and Rust workloads that ignore <code>HTTP_PROXY</code>.</p>
             </div>
             <div class="card">
-                <h3>2. Zombie Quarantine Circuit Breaker</h3>
-                <p>Cut runaway API bills in 1 click (or automatically 24/7 on Enterprise). GhostLink intercepts zombie requests locally and returns a clean stub before external charges accrue.</p>
+                <h3>2. Autonomous Zombie Quarantine</h3>
+                <p>Halt runaway API bills in 1 click or automatically 24/7 on Enterprise. GhostLink blocks failing endpoints locally before external API or NAT egress fees accrue.</p>
             </div>
             <div class="card">
-                <h3>3. Air-Gapped &amp; Audit-Ready</h3>
-                <p>Zero PII ever touches disk. Export one-click CSV and JSON compliance reports for SOC2/ISO27001 audits, or stream live savings straight into Prometheus and Grafana.</p>
+                <h3>3. Bank-Grade Security &amp; Air-Gap</h3>
+                <p>Zero PII stored on disk, AES-256-GCM database encryption at rest, ECDSA P-256 licensing, Sigstore Cosign signed images, and Restricted Pod Security compliance.</p>
             </div>
         </div>
     </section>
@@ -521,13 +521,13 @@
         <div class="pricing-grid">
             <div class="price-card">
                 <h3>Growth Team</h3>
-                <p style="color: var(--muted); font-size: 14px;">Full observability &amp; manual circuit breaking for growing teams.</p>
+                <p style="color: var(--muted); font-size: 14px;">Full transparent observability &amp; manual quarantine for scaling teams.</p>
                 <div class="price">£1,490 <span>/ year</span></div>
                 <ul class="features">
                     <li>Up to 3 Production Clusters / Nodes</li>
-                    <li>Zero-Config Caller Attribution &amp; FinOps UI</li>
+                    <li>Kernel Transparent Sidecar &amp; Caller Attribution</li>
                     <li>1-Click Manual Zombie Quarantine &amp; Slack Alerts</li>
-                    <li>CSV &amp; Audit JSON Compliance Exports</li>
+                    <li>AES-256-GCM Storage &amp; CSV/JSON Audit Exports</li>
                 </ul>
                 <a href="https://buy.stripe.com/8x2bIT8nN1GuetYdk0bo400" class="btn btn-outline" style="width: 100%;">Buy Growth License</a>
             </div>
@@ -535,13 +535,13 @@
             <div class="price-card featured">
                 <div class="badge-popular">MOST POPULAR</div>
                 <h3>Enterprise Unlimited</h3>
-                <p style="color: var(--muted); font-size: 14px;">Autonomous 24/7 budget protection &amp; observability integration.</p>
+                <p style="color: var(--muted); font-size: 14px;">Autonomous 24/7 budget protection &amp; zero-trust compliance.</p>
                 <div class="price">£3,990 <span>/ year</span></div>
                 <ul class="features">
                     <li>Unlimited Kubernetes Clusters &amp; VPCs</li>
                     <li><strong>Autonomous Self-Healing Auto-Quarantine (24/7)</strong></li>
                     <li><strong>Native Prometheus &amp; Grafana <code>/metrics</code> Exporter</strong></li>
-                    <li>Priority Slack &amp; Engineering Onboarding</li>
+                    <li><strong>Mutual TLS (mTLS) &amp; Vault <code>existingSecret</code> Support</strong></li>
                 </ul>
                 <a href="https://buy.stripe.com/aFadR17jJgBoadI5Rybo401" class="btn btn-primary" style="width: 100%;">Buy Enterprise License →</a>
             </div>
