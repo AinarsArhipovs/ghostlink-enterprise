@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>GhostLink Enterprise | Stop Paying for Zombie APIs, AI Loops & AWS NAT Waste</title>
+    <title>GhostLink Enterprise | Stop Paying for Zombie APIs, Shadow AI & AWS NAT Waste</title>
     <style>
         :root {
             --bg: #090d16;
@@ -30,7 +30,7 @@
             -webkit-text-size-adjust: 100%;
         }
 
-        .container { max-width: 1120px; margin: 0 auto; padding: 0 20px; }
+        .container { max-width: 1140px; margin: 0 auto; padding: 0 20px; }
 
         /* Navbar */
         nav {
@@ -70,7 +70,7 @@
         /* Hero Section */
         .hero {
             text-align: center;
-            padding: 56px 0 40px;
+            padding: 52px 0 36px;
         }
         .pill {
             display: inline-block;
@@ -84,59 +84,31 @@
             margin-bottom: 20px;
         }
         h1 {
-            font-size: clamp(30px, 6vw, 56px);
+            font-size: clamp(30px, 6vw, 54px);
             font-weight: 800;
             line-height: 1.12;
             letter-spacing: -1.2px;
-            max-width: 890px;
-            margin: 0 auto 20px;
+            max-width: 900px;
+            margin: 0 auto 18px;
         }
         .hero p {
-            font-size: clamp(16px, 2.5vw, 19px);
+            font-size: clamp(16px, 2.5vw, 18.5px);
             color: var(--muted);
-            max-width: 690px;
-            margin: 0 auto 32px;
+            max-width: 700px;
+            margin: 0 auto 28px;
         }
         .hero-ctas { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
 
-        /* --- INTERACTIVE PRODUCT SLIDESHOW --- */
-        .showcase-wrapper {
-            max-width: 920px;
-            margin: 48px auto 0;
+        /* --- INTERACTIVE LIVE SANDBOX SIMULATOR --- */
+        .sandbox-wrapper {
+            max-width: 1020px;
+            margin: 44px auto 0;
             text-align: left;
-        }
-        .slide-tabs {
-            display: grid;
-            grid-template-columns: repeat(4, 1fr);
-            gap: 8px;
-            margin-bottom: 14px;
-        }
-        .slide-tab {
-            background: var(--surface);
-            border: 1px solid var(--border);
-            color: var(--muted);
-            padding: 10px 12px;
-            border-radius: 10px;
-            cursor: pointer;
-            text-align: left;
-            transition: all 0.2s;
-            font-family: inherit;
-        }
-        .slide-tab:hover { border-color: #374151; color: var(--text); }
-        .slide-tab.active {
-            background: #172033;
-            border-color: var(--primary);
-            color: var(--text);
-        }
-        .slide-tab-num { font-size: 10px; font-weight: 700; text-transform: uppercase; color: var(--primary); display: block; margin-bottom: 2px; }
-        .slide-tab-title { font-size: 13px; font-weight: 600; line-height: 1.3; }
-
-        .slideshow-frame {
             background: #05080f;
-            border: 1px solid #1f2937;
+            border: 1px solid #263042;
             border-radius: 14px;
             overflow: hidden;
-            box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.75);
+            box-shadow: 0 25px 60px -12px rgba(0, 0, 0, 0.8), 0 0 30px rgba(59, 130, 246, 0.12);
         }
         .window-bar {
             background: #111827;
@@ -146,80 +118,111 @@
             align-items: center;
             border-bottom: 1px solid #1f2937;
             gap: 10px;
+            flex-wrap: wrap;
         }
-        .dots { display: flex; gap: 6px; flex-shrink: 0; }
+        .dots { display: flex; gap: 6px; align-items: center; }
         .dot { width: 10px; height: 10px; border-radius: 50%; }
         .dot.r { background: #ef4444; } .dot.y { background: #f59e0b; } .dot.g { background: #10b981; }
-        .window-title { font-size: 11px; color: var(--muted); font-family: monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .sandbox-badge {
+            background: rgba(59, 130, 246, 0.18);
+            color: #93c5fd;
+            border: 1px solid rgba(59, 130, 246, 0.35);
+            font-size: 11px;
+            font-weight: 700;
+            padding: 2px 8px;
+            border-radius: 99px;
+            margin-left: 8px;
+        }
+        .sandbox-body { padding: 20px; }
+        .sb-kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 18px; }
+        .sb-kpi { background: #111827; border: 1px solid #1f2937; border-radius: 8px; padding: 14px; }
+        .sb-kpi span { font-size: 11px; color: var(--muted); text-transform: uppercase; display: block; }
+        .sb-kpi strong { display: block; font-size: 24px; margin-top: 4px; }
 
-        .slide { display: none; padding: 24px; min-height: 335px; animation: fadeIn 0.3s ease; }
-        .slide.active { display: block; }
-        @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
-
-        .slide-caption {
-            background: #0d1320;
-            border-top: 1px solid #1f2937;
-            padding: 14px 20px;
+        .sb-toolbar {
             display: flex;
             justify-content: space-between;
             align-items: center;
-            gap: 14px;
+            gap: 10px;
+            margin-bottom: 14px;
             flex-wrap: wrap;
         }
-        .slide-caption p { font-size: 13.5px; color: #d1d5db; margin: 0; flex: 1; min-width: 220px; }
-        .slide-controls { display: flex; gap: 8px; }
-        .ctrl-btn {
-            background: #1f2937;
-            color: var(--text);
-            border: 1px solid #374151;
-            padding: 8px 14px;
+        .sb-filters { display: flex; gap: 6px; flex-wrap: wrap; }
+        .sb-filter-btn {
+            background: #111827;
+            border: 1px solid #1f2937;
+            color: var(--muted);
+            padding: 6px 12px;
             border-radius: 6px;
-            font-size: 13px;
+            font-size: 12px;
             font-weight: 600;
             cursor: pointer;
-            min-height: 38px;
+            font-family: inherit;
         }
-        .ctrl-btn:hover { background: #374151; }
+        .sb-filter-btn.active { background: var(--primary); border-color: var(--primary); color: #fff; }
+        .sb-search {
+            background: #111827;
+            border: 1px solid #374151;
+            color: var(--text);
+            padding: 6px 12px;
+            border-radius: 6px;
+            font-size: 12.5px;
+            width: 210px;
+        }
 
-        /* Slide 1: Terminal */
-        .mono-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
-        .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 13px; line-height: 1.7; white-space: pre; }
-        .cmd { color: #60a5fa; }
-        .ok { color: #34d399; }
-        .dim { color: #6b7280; }
-
-        /* Slide 2: Mini Dashboard UI */
-        .mini-kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 16px; }
-        .mini-kpi { background: #111827; border: 1px solid #1f2937; border-radius: 8px; padding: 12px; }
-        .mini-kpi span { font-size: 10.5px; color: var(--muted); text-transform: uppercase; display: block; }
-        .mini-kpi strong { display: block; font-size: 20px; margin-top: 4px; }
         .table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
-        .mini-table { width: 100%; min-width: 650px; border-collapse: collapse; font-size: 12.5px; }
-        .mini-table th, .mini-table td { padding: 10px 10px; border-bottom: 1px solid #1f2937; text-align: left; }
-        .mini-table th { color: var(--muted); font-size: 11px; }
-        .caller-pill { background: #1f2937; border: 1px solid #374151; padding: 2px 6px; border-radius: 4px; font-family: monospace; font-size: 11px; color: #e5e7eb; }
-        .pill-badge { padding: 3px 8px; border-radius: 99px; font-size: 10.5px; font-weight: 700; white-space: nowrap; }
+        .sb-table { width: 100%; min-width: 780px; border-collapse: collapse; font-size: 12.5px; background: #0d1320; border-radius: 8px; overflow: hidden; }
+        .sb-table th, .sb-table td { padding: 11px 10px; border-bottom: 1px solid #1f2937; text-align: left; }
+        .sb-table th { background: #111827; color: var(--muted); font-size: 11px; text-transform: uppercase; }
+        .caller-pill { background: #1f2937; border: 1px solid #374151; padding: 2px 7px; border-radius: 4px; font-family: monospace; font-size: 11px; color: #e5e7eb; }
+        .pill-badge { padding: 3px 8px; border-radius: 99px; font-size: 10.5px; font-weight: 700; white-space: nowrap; display: inline-block; }
         .b-danger { background: rgba(239, 68, 68, 0.15); color: #f87171; }
         .b-warn { background: rgba(245, 158, 11, 0.15); color: #fbbf24; }
         .b-purple { background: rgba(163, 113, 247, 0.18); color: #d2a8ff; }
         .b-ok { background: rgba(16, 185, 129, 0.15); color: #34d399; }
-        .fix-pill { background: #1e293b; border: 1px solid #38bdf8; color: #7dd3fc; padding: 2px 8px; border-radius: 4px; font-size: 11px; font-weight: 600; }
 
-        /* Slide 4: Slack UI */
-        .slack-card {
-            background: #1a1d21;
-            border: 1px solid #2c2d30;
-            border-radius: 10px;
-            padding: 16px;
-            max-width: 640px;
-            margin: 4px auto;
+        .sb-btn {
+            border: none;
+            padding: 5px 9px;
+            border-radius: 5px;
+            font-size: 11px;
+            font-weight: 600;
+            cursor: pointer;
+            font-family: inherit;
         }
-        .slack-header { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
-        .slack-avatar { width: 36px; height: 36px; flex-shrink: 0; background: var(--primary); border-radius: 6px; display: flex; align-items: center; justify-content: center; font-weight: 800; }
-        .slack-app-badge { background: #2c2d30; color: #d1d2d3; font-size: 10px; padding: 2px 5px; border-radius: 3px; font-weight: 700; }
-        .slack-attachment { border-left: 4px solid var(--accent); padding-left: 12px; }
-        .slack-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; font-size: 13px; }
-        .slack-code { background: #2c2d30; padding: 3px 6px; border-radius: 4px; color: #93c5fd; font-size: 11.5px; word-break: break-all; display: inline-block; margin-top: 2px; }
+        .sb-btn-q { background: rgba(239, 68, 68, 0.18); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.4); }
+        .sb-btn-q:hover { background: #ef4444; color: #fff; }
+        .sb-btn-rel { background: rgba(16, 185, 129, 0.18); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.4); }
+        .sb-btn-rel:hover { background: #10b981; color: #fff; }
+        .sb-btn-fix { background: #1e293b; border: 1px solid #38bdf8; color: #7dd3fc; }
+        .sb-btn-fix:hover { background: #0284c7; color: #fff; }
+        .sb-btn-sim { background: #1f2937; border: 1px solid #4b5563; color: #f9fafb; }
+        .sb-btn-sim:hover { background: #374151; }
+
+        .fix-drawer {
+            display: none;
+            margin-top: 14px;
+            background: #090d16;
+            border: 1px solid #38bdf8;
+            border-radius: 8px;
+            padding: 16px;
+        }
+        .fix-drawer.open { display: block; animation: fadeIn 0.2s ease; }
+        .fix-drawer pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; color: #7dd3fc; overflow-x: auto; line-height: 1.5; margin-top: 8px; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+
+        .sandbox-footer {
+            background: #0d1320;
+            border-top: 1px solid #1f2937;
+            padding: 12px 20px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 12px;
+            flex-wrap: wrap;
+            font-size: 13px;
+            color: #d1d5db;
+        }
 
         /* Value Props Grid */
         .section { padding: 64px 0; border-top: 1px solid var(--border); }
@@ -326,31 +329,10 @@
             border-radius: 14px;
             overflow: hidden;
         }
-        .compare-header {
-            padding: 18px 22px;
-            background: #0d1320;
-            border-bottom: 1px solid #1f2937;
-            font-size: 16px;
-            font-weight: 700;
-        }
-        .compare-table {
-            width: 100%;
-            min-width: 580px;
-            border-collapse: collapse;
-            font-size: 14px;
-        }
-        .compare-table th, .compare-table td {
-            padding: 13px 20px;
-            border-bottom: 1px solid #1f2937;
-            text-align: left;
-        }
-        .compare-table th {
-            background: #131926;
-            color: var(--muted);
-            font-size: 12px;
-            text-transform: uppercase;
-            letter-spacing: 0.5px;
-        }
+        .compare-header { padding: 18px 22px; background: #0d1320; border-bottom: 1px solid #1f2937; font-size: 16px; font-weight: 700; }
+        .compare-table { width: 100%; min-width: 580px; border-collapse: collapse; font-size: 14px; }
+        .compare-table th, .compare-table td { padding: 13px 20px; border-bottom: 1px solid #1f2937; text-align: left; }
+        .compare-table th { background: #131926; color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.5px; }
         .compare-table tr:last-child td { border-bottom: none; }
         .compare-table td.center, .compare-table th.center { text-align: center; }
         .chk-yes { color: var(--accent); font-weight: 700; }
@@ -359,19 +341,13 @@
 
         footer { border-top: 1px solid var(--border); padding: 36px 0; text-align: center; color: var(--muted); font-size: 13.5px; }
 
-        /* --- MOBILE BREAKPOINTS --- */
         @media (max-width: 768px) {
             .nav-links a:not(.btn) { display: none; }
             .hero { padding: 40px 0 32px; }
             .hero-ctas { flex-direction: column; }
             .hero-ctas .btn { width: 100%; }
-            .slide-tabs { grid-template-columns: 1fr 1fr; }
-            .slide { padding: 18px; min-height: auto; }
-            .mini-kpis { grid-template-columns: 1fr; }
-            .slack-fields { grid-template-columns: 1fr; }
+            .sb-kpis { grid-template-columns: 1fr; }
             .calc-box { padding: 22px 18px; gap: 24px; }
-            .slide-controls { width: 100%; justify-content: space-between; }
-            .ctrl-btn { flex: 1; }
         }
     </style>
 </head>
@@ -381,7 +357,7 @@
     <nav>
         <div class="logo">👻 GhostLink <span style="color:var(--primary);font-size:11px;font-weight:700;">ENTERPRISE</span></div>
         <div class="nav-links">
-            <a href="#showcase">Live Tour</a>
+            <a href="#sandbox">Interactive Demo</a>
             <a href="#how-it-works">Capabilities</a>
             <a href="#calculator">ROI Calculator</a>
             <a href="#pricing">Pricing</a>
@@ -389,147 +365,73 @@
         </div>
     </nav>
 
-    <!-- HERO -->
+    <!-- HERO + INTERACTIVE LIVE SANDBOX SIMULATOR -->
     <section class="hero">
-        <div class="pill">Kernel-Level Transparent Sidecar • Terraform Fix Generator • AWS &amp; AI Spend Engine</div>
-        <h1>Stop Paying Cloud Bills for Zombie APIs, AI Loops &amp; AWS NAT Waste</h1>
-        <p>GhostLink intercepts outbound microservice traffic at the Linux kernel layer—even when apps ignore <code>HTTP_PROXY</code>—calculates real AWS egress &amp; AI inference waste, and generates instant Terraform &amp; Kubernetes fixes.</p>
+        <div class="pill">Kernel Transparent Sidecar • Monthly £ Budget Caps • Shadow AI Radar</div>
+        <h1>Stop Paying Cloud Bills for Zombie APIs, Shadow AI &amp; AWS NAT Waste</h1>
+        <p>GhostLink intercepts outbound microservice traffic at the Linux kernel layer—even when apps ignore <code>HTTP_PROXY</code>—enforces hard monthly £ budget caps, and generates instant Terraform fixes.</p>
         <div class="hero-ctas">
             <a href="#pricing" class="btn btn-primary">Deploy GhostLink Today →</a>
             <a href="#calculator" class="btn btn-outline">Calculate Your Cloud Waste</a>
         </div>
 
-        <!-- INTERACTIVE 4-SLIDE PRODUCT TOUR -->
-        <div id="showcase" class="showcase-wrapper">
-            <div class="slide-tabs">
-                <button class="slide-tab active" onclick="goToSlide(0)">
-                    <span class="slide-tab-num">Step 01</span>
-                    <span class="slide-tab-title">10-Sec Helm Deploy</span>
-                </button>
-                <button class="slide-tab" onclick="goToSlide(1)">
-                    <span class="slide-tab-num">Step 02</span>
-                    <span class="slide-tab-title">AWS &amp; AI Cost Engine</span>
-                </button>
-                <button class="slide-tab" onclick="goToSlide(2)">
-                    <span class="slide-tab-num">Step 03</span>
-                    <span class="slide-tab-title">Terraform Fix Generator</span>
-                </button>
-                <button class="slide-tab" onclick="goToSlide(3)">
-                    <span class="slide-tab-num">Step 04</span>
-                    <span class="slide-tab-title">Weekly CTO Digest</span>
-                </button>
+        <!-- LIVE INTERACTIVE BROWSER SANDBOX -->
+        <div id="sandbox" class="sandbox-wrapper">
+            <div class="window-bar">
+                <div class="dots">
+                    <div class="dot r"></div><div class="dot y"></div><div class="dot g"></div>
+                    <span class="sandbox-badge">INTERACTIVE SANDBOX — CLICK BUTTONS BELOW TO TEST</span>
+                </div>
+                <button class="sb-btn sb-btn-sim" onclick="resetSandbox()">↺ Reset Demo</button>
             </div>
 
-            <div class="slideshow-frame">
-                <div class="window-bar">
-                    <div class="dots"><div class="dot r"></div><div class="dot y"></div><div class="dot g"></div></div>
-                    <div class="window-title" id="window-title">bash — prod-k8s-cluster</div>
+            <div class="sandbox-body">
+                <div class="sb-kpis">
+                    <div class="sb-kpi"><span>Est. Annual Recoverable Waste</span><strong id="sb-total-savings" style="color:var(--accent);">£61,420.00</strong></div>
+                    <div class="sb-kpi"><span>Governance &amp; Waste Issues</span><strong id="sb-issue-count" style="color:var(--primary);">4</strong></div>
+                    <div class="sb-kpi"><span>Unencrypted Security Risks</span><strong id="sb-sec-count" style="color:var(--danger);">1</strong></div>
                 </div>
 
-                <!-- SLIDE 1: DEPLOYMENT -->
-                <div class="slide active" data-title="bash — prod-k8s-cluster" data-caption="Install GhostLink via Helm or inject our transparent iptables initContainer. Zero SDKs, code edits, or microservice restarts needed.">
-                    <div class="mono-scroll">
-                        <div class="mono"><span class="dim"># 1. Install GhostLink via Helm with ECDSA licensing &amp; AES-256-GCM storage</span>
-<span class="cmd">$</span> helm install ghostlink oci://ghcr.io/ainarsarhipovs/charts/ghostlink \
-  --set license.key="GL-eyJvcmciOiJBY21lIExpbWl0ZWQifQ..." \
-  --set security.adminPassword="StrongFinOpsPassword2026" \
-  --set security.dbEncryptionKey="VaultDerivedSecretKey2026"
-
-<span class="ok">[✓] Asymmetric License Verified: Acme FinTech Ltd (ENTERPRISE)</span>
-<span class="ok">[✓] Storage Encryption Active: CUSTOMER-MANAGED AES-256-GCM</span>
-<span class="ok">[✓] Listeners: Proxy=0.0.0.0:8888 | UI=0.0.0.0:8889 (mTLS) | Sidecar=127.0.0.1:8890/8891</span></div>
+                <div class="sb-toolbar">
+                    <div class="sb-filters">
+                        <button class="sb-filter-btn active" onclick="setFilter('all', this)">All (5)</button>
+                        <button class="sb-filter-btn" onclick="setFilter('waste', this)">Waste &amp; Shadow AI</button>
+                        <button class="sb-filter-btn" onclick="setFilter('ai', this)">AI / LLM Only</button>
+                        <button class="sb-filter-btn" onclick="setFilter('security', this)">Security Risks</button>
                     </div>
+                    <input type="text" id="sb-search" class="sb-search" placeholder="Search pod or endpoint..." oninput="renderSandbox()">
                 </div>
 
-                <!-- SLIDE 2: AWS & AI COST ENGINE -->
-                <div class="slide" data-title="https://ghostlink.internal:8889 — Executive Dashboard" data-caption="GhostLink automatically classifies AI/LLM inference spend, AWS NAT Gateway S3 bypasses, and dead zombie loops—with 1-click Quarantine and Fix buttons.">
-                    <div class="mini-kpis">
-                        <div class="mini-kpi"><span>Est. Annual Recoverable Waste</span><strong style="color:var(--accent);">£61,420.00</strong></div>
-                        <div class="mini-kpi"><span>Zombie &amp; Egress Issues</span><strong style="color:var(--primary);">4</strong></div>
-                        <div class="mini-kpi"><span>Unencrypted Security Risks</span><strong style="color:var(--danger);">1</strong></div>
-                    </div>
-                    <div class="table-scroll">
-                        <table class="mini-table">
-                            <thead>
-                                <tr><th>Destination Endpoint &amp; Category</th><th>Primary Caller</th><th>Annual Waste</th><th>Diagnosis</th><th>Remediation</th></tr>
-                            </thead>
-                            <tbody>
-                                <tr>
-                                    <td style="font-family:monospace;font-size:11.5px;color:#93c5fd;">https://openai.com<div style="font-size:10px;color:#9ca3af;">AI / LLM Inference</div></td>
-                                    <td><span class="caller-pill">support-agent (Python)</span></td>
-                                    <td style="color:var(--accent);font-weight:700;">£28,400/yr</td>
-                                    <td><span class="pill-badge b-purple">AUTO-QUARANTINED</span></td>
-                                    <td><span class="fix-pill">Get Fix</span></td>
-                                </tr>
-                                <tr>
-                                    <td style="font-family:monospace;font-size:11.5px;color:#93c5fd;">https://amazonaws.com<div style="font-size:10px;color:#9ca3af;">AWS NAT Bypass</div></td>
-                                    <td><span class="caller-pill">analytics-etl (Go)</span></td>
-                                    <td style="color:var(--accent);font-weight:700;">£19,200/yr</td>
-                                    <td><span class="pill-badge b-warn">NAT EGRESS WASTE</span></td>
-                                    <td><span class="fix-pill">Get Fix</span></td>
-                                </tr>
-                                <tr>
-                                    <td style="font-family:monospace;font-size:11.5px;color:#93c5fd;">https://billing-v1.internal<div style="font-size:10px;color:#9ca3af;">REST / SaaS API</div></td>
-                                    <td><span class="caller-pill">cron-sync (Node.js)</span></td>
-                                    <td style="color:var(--accent);font-weight:700;">£13,820/yr</td>
-                                    <td><span class="pill-badge b-danger">DEAD ZOMBIE (404)</span></td>
-                                    <td><span class="fix-pill">Get Fix</span></td>
-                                </tr>
-                            </tbody>
-                        </table>
-                    </div>
+                <div class="table-scroll">
+                    <table class="sb-table">
+                        <thead>
+                            <tr>
+                                <th>Destination Endpoint &amp; Latency</th>
+                                <th>Primary Caller</th>
+                                <th>Calls</th>
+                                <th>Est. Annual Waste</th>
+                                <th>Monthly Cap</th>
+                                <th>Diagnosis</th>
+                                <th>Live Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody id="sb-tbody"></tbody>
+                    </table>
                 </div>
 
-                <!-- SLIDE 3: TERRAFORM FIX GENERATOR -->
-                <div class="slide" data-title="https://ghostlink.internal — Auto-Remediation Generator" data-caption="Click 'Get Fix' on any offending endpoint to generate copy-paste Terraform (aws_vpc_endpoint) or Kubernetes NetworkPolicy code in 1 second.">
-                    <div class="mono-scroll">
-                        <div class="mono"><span class="dim"># Terraform Fix: Eliminate AWS NAT Gateway Egress Fees (amazonaws.com)</span>
-<span class="dim"># Eliminates £0.036/GB NAT Gateway processing &amp; internet egress fees immediately.</span>
-
-<span class="cmd">resource</span> <span class="ok">"aws_vpc_endpoint" "ghostlink_s3_fix"</span> {
-  vpc_id            = var.vpc_id
-  service_name      = <span class="ok">"com.amazonaws.${var.aws_region}.s3"</span>
-  vpc_endpoint_type = <span class="ok">"Gateway"</span>
-  route_table_ids   = var.private_route_table_ids
-  tags = {
-    ManagedBy = <span class="ok">"GhostLink-FinOps-Remediation"</span>
-    Workload  = <span class="ok">"analytics-etl"</span>
-  }
-}</div>
+                <!-- AUTO-GENERATED TERRAFORM / K8S FIX DRAWER -->
+                <div id="fix-drawer" class="fix-drawer">
+                    <div style="display:flex;justify-content:space-between;align-items:center;">
+                        <strong id="fix-title" style="color:#f9fafb;font-size:14px;">Generated Fix</strong>
+                        <button class="sb-btn sb-btn-sim" onclick="closeFix()">✕ Close</button>
                     </div>
+                    <pre id="fix-code"></pre>
                 </div>
+            </div>
 
-                <!-- SLIDE 4: WEEKLY EXECUTIVE SLACK DIGEST -->
-                <div class="slide" data-title="Slack — #finops-executive-digest" data-caption="Every Monday morning (or on demand), GhostLink posts a Weekly FinOps Digest to Slack summarizing total annualized £ savings and top offending workloads.">
-                    <div class="slack-card">
-                        <div class="slack-header">
-                            <div class="slack-avatar">👻</div>
-                            <div>
-                                <div style="font-weight:700;font-size:14.5px;">GhostLink FinOps <span class="slack-app-badge">APP</span> <span style="font-size:11.5px;color:#9ca3af;font-weight:400;margin-left:4px;">Monday 09:00 AM</span></div>
-                                <div style="font-size:12px;color:#9ca3af;">GhostLink Weekly FinOps Digest — Acme FinTech Ltd</div>
-                            </div>
-                        </div>
-                        <div class="slack-attachment">
-                            <div style="font-weight:700;font-size:14.5px;margin-bottom:6px;">📊 Weekly Cloud &amp; AI Savings Summary</div>
-                            <div class="slack-fields">
-                                <div><strong style="color:#9ca3af;">Annualized Savings Identified:</strong><br><span style="color:#34d399;font-weight:700;">£61,420.00 / yr</span></div>
-                                <div><strong style="color:#9ca3af;">Active Zombie &amp; Egress Issues:</strong><br><strong style="color:#f9fafb;">4 Workloads Flagged</strong></div>
-                                <div style="grid-column: 1 / -1;"><strong style="color:#9ca3af;">Top Cost-Saving Opportunities:</strong><br>
-                                    <code class="slack-code">• support-agent (Python) → https://openai.com (£28,400/yr)</code><br>
-                                    <code class="slack-code">• analytics-etl (Go) → https://amazonaws.com (£19,200/yr)</code>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="slide-caption">
-                    <p id="slide-caption-text">Install GhostLink via Helm or inject our transparent iptables initContainer. Zero SDKs, code edits, or microservice restarts needed.</p>
-                    <div class="slide-controls">
-                        <button class="ctrl-btn" onclick="prevSlide()">← Prev</button>
-                        <button class="ctrl-btn" onclick="nextSlide()">Next →</button>
-                    </div>
-                </div>
+            <div class="sandbox-footer">
+                <span id="sb-status-msg">Try clicking <strong>+ Simulate Loop</strong> on OpenAI to trip its £2,000/mo Budget Cap, or click <strong>Get Fix</strong> on S3 to generate Terraform.</span>
+                <a href="#pricing" style="color:#60a5fa;font-weight:600;text-decoration:none;">Deploy on your cluster →</a>
             </div>
         </div>
     </section>
@@ -537,21 +439,21 @@
     <!-- HOW IT WORKS -->
     <section id="how-it-works" class="section">
         <div class="section-header">
-            <h2>Detect, Quantify &amp; Fix Cloud Waste Automatically</h2>
-            <p>Heavy APM suites cost £50k/year and require invasive SDK changes. GhostLink works at the Linux kernel layer and writes the Terraform/YAML fixes for your team.</p>
+            <h2>Detect, Cap &amp; Fix Cloud Waste Automatically</h2>
+            <p>Heavy APM suites cost £50k/year and require invasive SDK changes. GhostLink works at the Linux kernel layer and enforces hard £ budget guardrails.</p>
         </div>
         <div class="grid-3">
             <div class="card">
-                <h3>1. AWS Egress &amp; AI Spend Engine</h3>
-                <p>Calculates real AWS/GCP NAT Gateway egress costs (£0.108/GB) and metered OpenAI, Anthropic, Stripe, and Twilio spend—catching AWS S3 VPC Endpoint bypasses instantly.</p>
+                <h3>1. Hard Monthly £ Budget Caps</h3>
+                <p>Set a monthly £ limit on any endpoint. The moment projected or actual spend crosses your cap, GhostLink trips the circuit breaker and stops surprise AI or API bills.</p>
             </div>
             <div class="card">
-                <h3>2. 1-Click Terraform &amp; K8s Fix Generator</h3>
-                <p>Stop wasting hours writing boilerplate. Click <strong>Get Fix</strong> on any flagged endpoint to generate copy-paste <code>aws_vpc_endpoint</code> Terraform or Kubernetes <code>NetworkPolicy</code> code.</p>
+                <h3>2. Shadow AI &amp; SLA Latency Radar</h3>
+                <p>Detects unapproved OpenAI, Anthropic, and DeepSeek integrations automatically while tracking upstream response times (<code>ms</code>) to flag slow vendor SLAs.</p>
             </div>
             <div class="card">
-                <h3>3. Kernel Sidecar &amp; Weekly CTO Digest</h3>
-                <p>Ephemeral <code>iptables</code> sidecar captures Go, Node.js, and Rust workloads that ignore <code>HTTP_PROXY</code>, while automated Monday Slack digests keep leadership updated on £ saved.</p>
+                <h3>3. 1-Click Terraform &amp; K8s Fix Code</h3>
+                <p>Click <strong>Get Fix</strong> on any offending endpoint to generate copy-paste <code>aws_vpc_endpoint</code> Terraform or Kubernetes <code>NetworkPolicy</code> rules in one second.</p>
             </div>
         </div>
     </section>
@@ -599,15 +501,15 @@
             <!-- GROWTH PLAN -->
             <div class="price-card">
                 <h3>Growth Team</h3>
-                <p style="color: var(--muted); font-size: 14px;">Full kernel-level visibility, cost engine &amp; Terraform fix generator for scaling teams.</p>
+                <p style="color: var(--muted); font-size: 14px;">Full kernel-level visibility, budget caps &amp; Terraform fix generator for scaling teams.</p>
                 <div class="price">£1,490 <span>/ year</span></div>
                 <div class="plan-divider" style="color: var(--muted);">Included Core Capabilities</div>
                 <ul class="features">
                     <li><strong>Up to 3 Production Clusters / Nodes</strong></li>
                     <li>Kernel Transparent Sidecar (<code>iptables</code> + TLS SNI)</li>
-                    <li>AWS/GCP NAT Egress &amp; AI/LLM Spend Calculator</li>
+                    <li>Hard Monthly £ Budget Caps &amp; Shadow AI Radar</li>
+                    <li>Upstream Latency (<code>ms</code>) SLA Degradation Tracking</li>
                     <li>1-Click Terraform &amp; Kubernetes Fix Code Generator</li>
-                    <li>1-Click Manual Zombie Quarantine &amp; Weekly Slack Digest</li>
                     <li>AES-256-GCM Encrypted Storage &amp; Zero-PII Core</li>
                     <li>One-Click CSV &amp; JSON Compliance Audit Exports</li>
                 </ul>
@@ -623,7 +525,7 @@
                 <div class="plan-divider">Everything in Growth Team, Plus:</div>
                 <ul class="features">
                     <li><strong>Unlimited Kubernetes Clusters, Nodes &amp; VPCs</strong></li>
-                    <li class="ent-item"><div><strong>Autonomous 24/7 Self-Healing Auto-Quarantine</strong> <span class="ent-pill">Enterprise</span><br><span style="font-size:12.5px;color:var(--muted);">Automatically stops runaway 4xx/5xx &amp; AI loops while your team sleeps.</span></div></li>
+                    <li class="ent-item"><div><strong>Autonomous 24/7 Self-Healing Auto-Quarantine</strong> <span class="ent-pill">Enterprise</span><br><span style="font-size:12.5px;color:var(--muted);">Automatically stops runaway 4xx/5xx loops while your team sleeps.</span></div></li>
                     <li class="ent-item"><div><strong>Native Prometheus &amp; Grafana <code>/metrics</code> Exporter</strong> <span class="ent-pill">Enterprise</span><br><span style="font-size:12.5px;color:var(--muted);">Stream live £ savings and zombie gauges into Grafana or Datadog.</span></div></li>
                     <li class="ent-item"><div><strong>Mutual TLS (mTLS) Client-Certificate Admin Auth</strong> <span class="ent-pill">Enterprise</span><br><span style="font-size:12.5px;color:var(--muted);">Require cryptographic client certificates on port 8889 for InfoSec compliance.</span></div></li>
                     <li class="ent-item"><div><strong>HashiCorp Vault &amp; AWS Secrets Manager Support</strong> <span class="ent-pill">Enterprise</span><br><span style="font-size:12.5px;color:var(--muted);">Inject credentials via pre-existing Kubernetes Secrets (<code>existingSecret</code>).</span></div></li>
@@ -656,17 +558,12 @@
                             <td class="center chk-yes">✓</td>
                         </tr>
                         <tr>
-                            <td>AWS/GCP NAT Egress &amp; AI/LLM Spend Engine</td>
+                            <td>Hard Monthly £ Budget Caps, Shadow AI &amp; Latency SLA</td>
                             <td class="center chk-yes">✓</td>
                             <td class="center chk-yes">✓</td>
                         </tr>
                         <tr>
                             <td>1-Click Terraform &amp; Kubernetes Fix Generator</td>
-                            <td class="center chk-yes">✓</td>
-                            <td class="center chk-yes">✓</td>
-                        </tr>
-                        <tr>
-                            <td>1-Click Manual Zombie Quarantine &amp; Weekly Slack Digest</td>
                             <td class="center chk-yes">✓</td>
                             <td class="center chk-yes">✓</td>
                         </tr>
@@ -707,25 +604,233 @@
 </div>
 
 <script>
-    let currentSlide = 0;
-    const slides = document.querySelectorAll('.slide');
-    const tabs = document.querySelectorAll('.slide-tab');
-    const windowTitle = document.getElementById('window-title');
-    const captionText = document.getElementById('slide-caption-text');
-    let autoPlayTimer = setInterval(nextSlide, 6500);
+    const INITIAL_DATA = [
+        {
+            id: 0,
+            endpoint: "https://openai.com",
+            category: "AI / LLM Inference",
+            caller: "support-agent (Python)",
+            calls: 14200,
+            latencyMs: 840,
+            monthlySpend: 1850,
+            budgetCap: 2000,
+            quarantined: false,
+            quarantineReason: "",
+            shadowAi: true,
+            isDeadZombie: false,
+            isNatWaste: false,
+            isPlainHttp: false,
+            fixTitle: "AI Cost Guardrail: Kubernetes Egress & Rate Policy (openai.com)",
+            fixCode: `# Apply this NetworkPolicy to restrict 'support-agent' AI inference egress\napiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata:\n  name: limit-support-agent-ai-egress\nspec:\n  podSelector:\n    matchLabels:\n      app: support-agent\n  policyTypes:\n    - Egress`
+        },
+        {
+            id: 1,
+            endpoint: "https://amazonaws.com",
+            category: "AWS NAT Bypass",
+            caller: "analytics-etl (Go)",
+            calls: 94500,
+            latencyMs: 145,
+            monthlySpend: 1600,
+            budgetCap: null,
+            quarantined: false,
+            quarantineReason: "",
+            shadowAi: false,
+            isDeadZombie: false,
+            isNatWaste: true,
+            isPlainHttp: false,
+            fixTitle: "Terraform Fix: Eliminate AWS NAT Gateway Egress Fees (amazonaws.com)",
+            fixCode: `# Add an AWS VPC Gateway Endpoint so 'analytics-etl' reaches S3 privately (£0/GB NAT fee)\nresource "aws_vpc_endpoint" "ghostlink_s3_fix" {\n  vpc_id            = var.vpc_id\n  service_name      = "com.amazonaws.eu-west-2.s3"\n  vpc_endpoint_type = "Gateway"\n  route_table_ids   = var.private_route_table_ids\n}`
+        },
+        {
+            id: 2,
+            endpoint: "https://billing-v1.internal",
+            category: "REST / SaaS API",
+            caller: "cron-sync (Node.js)",
+            calls: 48200,
+            latencyMs: 2410,
+            monthlySpend: 1150,
+            budgetCap: null,
+            quarantined: true,
+            quarantineReason: "AUTO-QUARANTINED (Spend Stopped)",
+            shadowAi: false,
+            isDeadZombie: true,
+            isNatWaste: false,
+            isPlainHttp: false,
+            fixTitle: "Kubernetes NetworkPolicy: Permanently Block Dead Zombie (billing-v1.internal)",
+            fixCode: `# Drop all outbound zombie traffic from 'cron-sync'\napiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata:\n  name: block-zombie-cron-sync\nspec:\n  podSelector:\n    matchLabels:\n      app: cron-sync\n  policyTypes:\n    - Egress`
+        },
+        {
+            id: 3,
+            endpoint: "http://legacy-partner.io",
+            category: "REST / SaaS API",
+            caller: "etl-runner (Python)",
+            calls: 3100,
+            latencyMs: 310,
+            monthlySpend: 0,
+            budgetCap: null,
+            quarantined: false,
+            quarantineReason: "",
+            shadowAi: false,
+            isDeadZombie: false,
+            isNatWaste: false,
+            isPlainHttp: true,
+            fixTitle: "Kubernetes NetworkPolicy: Block Unencrypted HTTP Leak (legacy-partner.io)",
+            fixCode: `# Block cleartext port 80 egress from 'etl-runner'\napiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata:\n  name: block-cleartext-http-etl\nspec:\n  podSelector:\n    matchLabels:\n      app: etl-runner\n  policyTypes:\n    - Egress`
+        },
+        {
+            id: 4,
+            endpoint: "https://stripe.com",
+            category: "FinTech / Payment API",
+            caller: "checkout-api (Python)",
+            calls: 128400,
+            latencyMs: 190,
+            monthlySpend: 0,
+            budgetCap: null,
+            quarantined: false,
+            quarantineReason: "",
+            shadowAi: false,
+            isDeadZombie: false,
+            isNatWaste: false,
+            isPlainHttp: false,
+            fixTitle: "Kubernetes NetworkPolicy: Allowlist Verified Payment Gateway (stripe.com)",
+            fixCode: `# Verified healthy payment gateway — no remediation required.`
+        }
+    ];
 
-    function goToSlide(index) {
-        currentSlide = (index + slides.length) % slides.length;
-        slides.forEach((s, i) => s.classList.toggle('active', i === currentSlide));
-        tabs.forEach((t, i) => t.classList.toggle('active', i === currentSlide));
-        windowTitle.textContent = slides[currentSlide].dataset.title;
-        captionText.textContent = slides[currentSlide].dataset.caption;
-        clearInterval(autoPlayTimer);
-        autoPlayTimer = setInterval(nextSlide, 6500);
+    let sandboxData = JSON.parse(JSON.stringify(INITIAL_DATA));
+    let currentFilter = 'all';
+
+    function resetSandbox() {
+        sandboxData = JSON.parse(JSON.stringify(INITIAL_DATA));
+        document.getElementById('sb-search').value = '';
+        closeFix();
+        document.getElementById('sb-status-msg').innerHTML = 'Sandbox reset. Try clicking <strong>+ Simulate Loop</strong> on OpenAI to trip its £2,000/mo Budget Cap.';
+        renderSandbox();
     }
 
-    function nextSlide() { goToSlide(currentSlide + 1); }
-    function prevSlide() { goToSlide(currentSlide - 1); }
+    function setFilter(filter, btnEl) {
+        currentFilter = filter;
+        document.querySelectorAll('.sb-filter-btn').forEach(b => b.classList.remove('active'));
+        btnEl.classList.add('active');
+        renderSandbox();
+    }
+
+    function simulateLoop(id) {
+        const item = sandboxData.find(x => x.id === id);
+        if (!item) return;
+        item.calls += 4500;
+        item.monthlySpend += 420;
+        if (item.budgetCap && item.monthlySpend > item.budgetCap && !item.quarantined) {
+            item.quarantined = true;
+            item.quarantineReason = `BUDGET CAP TRIPPED (>£${item.budgetCap}/mo)`;
+            document.getElementById('sb-status-msg').innerHTML = `<span style="color:#d2a8ff;font-weight:700;">⚡ Circuit Breaker Tripped!</span> ${item.endpoint} exceeded its £${item.budgetCap}/mo budget cap and was automatically quarantined.`;
+        } else {
+            document.getElementById('sb-status-msg').innerHTML = `Simulated +4,500 calls to <code>${item.endpoint}</code> (Projected spend: £${item.monthlySpend.toLocaleString()}/mo).`;
+        }
+        renderSandbox();
+    }
+
+    function toggleQuarantine(id) {
+        const item = sandboxData.find(x => x.id === id);
+        if (!item) return;
+        item.quarantined = !item.quarantined;
+        item.quarantineReason = item.quarantined ? "QUARANTINED (Spend Stopped)" : "";
+        document.getElementById('sb-status-msg').innerHTML = item.quarantined
+            ? `Quarantined <code>${item.endpoint}</code> — returning local 200 OK stubs and halting upstream spend.`
+            : `Released circuit breaker for <code>${item.endpoint}</code>.`;
+        renderSandbox();
+    }
+
+    function approveAi(id) {
+        const item = sandboxData.find(x => x.id === id);
+        if (!item) return;
+        item.shadowAi = false;
+        document.getElementById('sb-status-msg').innerHTML = `Approved <code>${item.endpoint}</code> as an authorized enterprise AI vendor.`;
+        renderSandbox();
+    }
+
+    function showFix(id) {
+        const item = sandboxData.find(x => x.id === id);
+        if (!item) return;
+        document.getElementById('fix-title').textContent = item.fixTitle;
+        document.getElementById('fix-code').textContent = item.fixCode;
+        document.getElementById('fix-drawer').classList.add('open');
+    }
+
+    function closeFix() {
+        document.getElementById('fix-drawer').classList.remove('open');
+    }
+
+    function getItemStatus(item) {
+        if (item.quarantined) return { label: item.quarantineReason || "QUARANTINED", cls: "b-purple", isWaste: true };
+        if (item.isDeadZombie) return { label: "DEAD ZOMBIE (100% Failing)", cls: "b-danger", isWaste: true };
+        if (item.isNatWaste) return { label: "NAT EGRESS WASTE (Use VPC Endpoint)", cls: "b-warn", isWaste: true };
+        if (item.shadowAi) return { label: "SHADOW AI (Unapproved Vendor)", cls: "b-warn", isWaste: true };
+        if (item.isPlainHttp) return { label: "SECURITY RISK (Plain HTTP)", cls: "b-danger", isWaste: false };
+        return { label: "HEALTHY", cls: "b-ok", isWaste: false };
+    }
+
+    function renderSandbox() {
+        const q = document.getElementById('sb-search').value.trim().toLowerCase();
+        let totalAnnualSavings = 0;
+        let issueCount = 0;
+        let secCount = 0;
+
+        sandboxData.forEach(item => {
+            const st = getItemStatus(item);
+            if (st.isWaste) {
+                totalAnnualSavings += item.monthlySpend * 12;
+                issueCount++;
+            }
+            if (item.isPlainHttp) secCount++;
+        });
+
+        document.getElementById('sb-total-savings').textContent = '£' + totalAnnualSavings.toLocaleString('en-GB', { minimumFractionDigits: 2 });
+        document.getElementById('sb-issue-count').textContent = issueCount;
+        document.getElementById('sb-sec-count').textContent = secCount;
+
+        const tbody = document.getElementById('sb-tbody');
+        tbody.innerHTML = '';
+
+        sandboxData.forEach(item => {
+            const st = getItemStatus(item);
+            if (currentFilter === 'waste' && !st.isWaste) return;
+            if (currentFilter === 'ai' && item.category !== 'AI / LLM Inference') return;
+            if (currentFilter === 'security' && !item.isPlainHttp) return;
+            if (q && !item.endpoint.toLowerCase().includes(q) && !item.caller.toLowerCase().includes(q)) return;
+
+            const annualStr = st.isWaste ? `£${(item.monthlySpend * 12).toLocaleString('en-GB')}/yr` : '—';
+            const capStr = item.budgetCap ? `£${item.budgetCap.toLocaleString()}/mo` : '<span style="color:#6b7280;">None</span>';
+            const qBtn = item.quarantined
+                ? `<button class="sb-btn sb-btn-rel" onclick="toggleQuarantine(${item.id})">Release</button>`
+                : `<button class="sb-btn sb-btn-q" onclick="toggleQuarantine(${item.id})">Quarantine</button>`;
+            const aiBtn = item.shadowAi
+                ? `<button class="sb-btn sb-btn-sim" onclick="approveAi(${item.id})">Approve AI</button>`
+                : '';
+            const simBtn = item.budgetCap
+                ? `<button class="sb-btn sb-btn-sim" onclick="simulateLoop(${item.id})">+ Simulate Loop</button>`
+                : '';
+
+            tbody.innerHTML += `<tr>
+                <td style="font-family:monospace;font-size:11.5px;color:#93c5fd;">${item.endpoint}<div style="font-size:10.5px;color:#9ca3af;">${item.category} • ${item.latencyMs}ms avg</div></td>
+                <td><span class="caller-pill">${item.caller}</span></td>
+                <td>${item.calls.toLocaleString()}</td>
+                <td style="color:var(--accent);font-weight:700;">${annualStr}</td>
+                <td>${capStr}</td>
+                <td><span class="pill-badge ${st.cls}">${st.label}</span></td>
+                <td>
+                    <div style="display:flex;gap:5px;flex-wrap:wrap;">
+                        ${simBtn}
+                        ${qBtn}
+                        ${aiBtn}
+                        <button class="sb-btn sb-btn-fix" onclick="showFix(${item.id})">Get Fix</button>
+                    </div>
+                </td>
+            </tr>`;
+        });
+    }
+
+    renderSandbox();
 
     const callsSlider = document.getElementById('calls-slider');
     const wasteSlider = document.getElementById('waste-slider');
