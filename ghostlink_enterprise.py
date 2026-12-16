@@ -63,10 +63,12 @@ MTLS_CA_FILE = os.environ.get("GHOSTLINK_MTLS_CA_CERT", "")
 TLS_ENABLED = bool(TLS_CERT_FILE and TLS_KEY_FILE)
 
 _RAW_SLACK_WEBHOOK = os.environ.get("GHOSTLINK_SLACK_WEBHOOK", "").strip()
-if _RAW_SLACK_WEBHOOK and not _RAW_SLACK_WEBHOOK.startswith("https://slack.com"):
-    print("[FATAL] Security Violation: GHOSTLINK_SLACK_WEBHOOK must start with https://slack.com")
+_SLACK_PARSED = urllib.parse.urlparse(_RAW_SLACK_WEBHOOK)
+if _RAW_SLACK_WEBHOOK and (_SLACK_PARSED.scheme != "https" or _SLACK_PARSED.netloc != "hooks.slack.com"):
+    print("[FATAL] Security Violation: GHOSTLINK_SLACK_WEBHOOK must use https on hooks.slack.com")
     sys.exit(1)
 SLACK_WEBHOOK_URL = _RAW_SLACK_WEBHOOK
+
 
 ADMIN_USER = os.environ.get("GHOSTLINK_ADMIN_USER", "admin")
 _RAW_ADMIN_PASSWORD = os.environ.get("GHOSTLINK_ADMIN_PASSWORD", "")
@@ -433,8 +435,9 @@ def purge_old_logs():
 
 
 def post_slack_payload(message: dict) -> bool:
-    if not SLACK_WEBHOOK_URL or not SLACK_WEBHOOK_URL.startswith("https://slack.com"):
+    if not SLACK_WEBHOOK_URL:
         return False
+
     try:
         req = urllib.request.Request(
             SLACK_WEBHOOK_URL,
