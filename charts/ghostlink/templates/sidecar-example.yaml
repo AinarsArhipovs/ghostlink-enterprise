@@ -1,0 +1,80 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-sidecar-snippet
+data:
+  README.md: |
+    # GhostLink Transparent Kernel-Level Sidecar Injection
+    Add the `initContainers` and `ghostlink-sidecar` blocks below to any Kubernetes Deployment.
+    All outbound HTTP (port 80) and HTTPS (port 443) traffic will be transparently intercepted
+    at the Linux kernel iptables layer—even if the application ignores HTTP_PROXY.
+  sidecar-patch.yaml: |
+    spec:
+      template:
+        spec:
+          initContainers:
+            - name: ghostlink-iptables-init
+              image: alpine:3.20
+              securityContext:
+                capabilities:
+                  add:
+                    - NET_ADMIN
+                runAsUser: 0
+                runAsNonRoot: false
+              command:
+                - /bin/sh
+                - -c
+                - |
+                  apk add --no-cache iptables && \
+                  iptables -t nat -N GHOSTLINK_OUT && \
+                  iptables -t nat -A OUTPUT -p tcp -j GHOSTLINK_OUT && \
+                  iptables -t nat -A GHOSTLINK_OUT -m owner --uid-owner 1000 -j RETURN && \
+                  iptables -t nat -A GHOSTLINK_OUT -d 127.0.0.1/32 -j RETURN && \
+                  iptables -t nat -A GHOSTLINK_OUT -p tcp --dport 80 -j REDIRECT --to-ports 8890 && \
+                  iptables -t nat -A GHOSTLINK_OUT -p tcp --dport 443 -j REDIRECT --to-ports 8891
+          containers:
+            - name: ghostlink-sidecar
+              image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                runAsNonRoot: true
+                runAsUser: 1000
+                capabilities:
+                  drop:
+                    - ALL
+              env:
+                - name: POD_NAME
+                  valueFrom:
+                    fieldRef:
+                      fieldPath: metadata.name
+                - name: GHOSTLINK_LICENSE_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ .Release.Name }}-secrets
+                      key: license-key
+                - name: GHOSTLINK_SLACK_WEBHOOK
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ .Release.Name }}-secrets
+                      key: slack-webhook
+                - name: GHOSTLINK_ADMIN_PASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ .Release.Name }}-secrets
+                      key: admin-password
+                - name: GHOSTLINK_DB_ENCRYPTION_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ .Release.Name }}-secrets
+                      key: db-encryption-key
+              volumeMounts:
+                - name: ghostlink-data
+                  mountPath: /data
+                - name: ghostlink-tmp
+                  mountPath: /tmp
+          volumes:
+            - name: ghostlink-data
+              emptyDir: {}
+            - name: ghostlink-tmp
+              emptyDir: {}

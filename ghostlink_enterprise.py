@@ -12,6 +12,7 @@ import select
 import socket
 import sqlite3
 import ssl
+import struct
 import sys
 import threading
 import time
@@ -35,7 +36,12 @@ aswISmSw2SkvcpuE1ATQIyT7Ccf0kRFIzI5ko1GA8xEfz4HEIfcxDYHb8w==
 DB_FILE = os.environ.get("GHOSTLINK_DB_PATH", "ghostlink_enterprise.db.enc")
 PROXY_PORT = int(os.environ.get("GHOSTLINK_PROXY_PORT", 8888))
 DASHBOARD_PORT = int(os.environ.get("GHOSTLINK_DASHBOARD_PORT", 8889))
+TRANSPARENT_HTTP_PORT = int(os.environ.get("GHOSTLINK_TRANSPARENT_HTTP_PORT", 8890))
+TRANSPARENT_TLS_PORT = int(os.environ.get("GHOSTLINK_TRANSPARENT_TLS_PORT", 8891))
 LICENSE_KEY = os.environ.get("GHOSTLINK_LICENSE_KEY", "")
+
+# Linux kernel socket option for retrieving original destination IP/port after iptables REDIRECT
+SO_ORIGINAL_DST = 80
 
 # AES-256-GCM Database Encryption at Rest
 _RAW_DB_KEY = os.environ.get("GHOSTLINK_DB_ENCRYPTION_KEY", "")
@@ -52,19 +58,16 @@ else:
     DB_AES_KEY = AESGCM.generate_key(bit_length=256)
     DB_KEY_MODE = "EPHEMERAL AES-256-GCM"
 
-# Optional Native TLS 1.3 Certificates for HTTPS Dashboard (port 8889)
 TLS_CERT_FILE = os.environ.get("GHOSTLINK_TLS_CERT", "")
 TLS_KEY_FILE = os.environ.get("GHOSTLINK_TLS_KEY", "")
 TLS_ENABLED = bool(TLS_CERT_FILE and TLS_KEY_FILE)
 
-# Strict Slack Webhook Domain Pinning
 _RAW_SLACK_WEBHOOK = os.environ.get("GHOSTLINK_SLACK_WEBHOOK", "").strip()
 if _RAW_SLACK_WEBHOOK and not _RAW_SLACK_WEBHOOK.startswith("https://slack.com"):
     print("[FATAL] Security Violation: GHOSTLINK_SLACK_WEBHOOK must start with https://slack.com")
     sys.exit(1)
 SLACK_WEBHOOK_URL = _RAW_SLACK_WEBHOOK
 
-# Defense-in-Depth Security Controls
 ADMIN_USER = os.environ.get("GHOSTLINK_ADMIN_USER", "admin")
 _RAW_ADMIN_PASSWORD = os.environ.get("GHOSTLINK_ADMIN_PASSWORD", "")
 if not _RAW_ADMIN_PASSWORD:
@@ -79,7 +82,6 @@ PROXY_TOKEN = os.environ.get("GHOSTLINK_PROXY_TOKEN", "")
 ALLOW_PRIVATE_TARGETS = os.environ.get("GHOSTLINK_ALLOW_PRIVATE", "false").lower() == "true"
 RETENTION_DAYS = int(os.environ.get("GHOSTLINK_RETENTION_DAYS", 7))
 
-# Enterprise-Exclusive Controls
 AUTO_QUARANTINE_REQUESTED = os.environ.get("GHOSTLINK_AUTO_QUARANTINE", "true").lower() == "true"
 AUTO_QUARANTINE_MIN_CALLS = int(os.environ.get("GHOSTLINK_AUTO_QUARANTINE_MIN_CALLS", 25))
 
@@ -95,7 +97,6 @@ _AUTH_FAILURES = {}
 _AUTH_LOCK = threading.Lock()
 _DNS_CACHE = {}
 
-# Thread-safe Encrypted In-Memory SQLite Engine
 _DB_CONN = None
 _DB_LOCK = threading.Lock()
 _DB_DIRTY = False
@@ -111,7 +112,6 @@ def security_audit_log(event_type: str, detail: str, client_ip: str = "system"):
     print(json.dumps(entry), flush=True)
 
 def _save_encrypted_db_locked():
-    """Serializes in-memory SQLite DB, encrypts with AES-256-GCM, and writes atomically to disk."""
     global _DB_DIRTY
     if _DB_CONN is None:
         return
@@ -128,7 +128,7 @@ def _save_encrypted_db_locked():
     os.replace(tmp_path, DB_FILE)
     _DB_DIRTY = False
 
-def _load_encrypted_db_bytes() -> bytes | None:
+def _load_encrypted_db_bytes():
     if not os.path.exists(DB_FILE):
         return None
     try:
@@ -173,7 +173,6 @@ def init_db():
         _save_encrypted_db_locked()
 
 def db_execute(query: str, params: tuple = (), fetch: str = "none", flush_now: bool = False):
-    """Thread-safe wrapper for encrypted SQLite operations."""
     global _DB_DIRTY
     with _DB_LOCK:
         c = _DB_CONN.cursor()
@@ -254,18 +253,21 @@ IS_ENTERPRISE = LICENSE_INFO["tier"] == "ENTERPRISE"
 AUTO_QUARANTINE_ACTIVE = IS_ENTERPRISE and AUTO_QUARANTINE_REQUESTED
 
 def resolve_caller_identity(client_ip: str, user_agent: str = "") -> str:
-    now = time.time()
-    cached = _DNS_CACHE.get(client_ip)
-    if cached and (now - cached[1] < 300):
-        workload = cached[0]
+    if client_ip in ("127.0.0.1", "::1"):
+        workload = os.environ.get("POD_NAME", "local-sidecar-pod")
     else:
-        try:
-            hostname, _, _ = socket.gethostbyaddr(client_ip)
-            clean_host = hostname.split(".")[0]
-            workload = clean_host if clean_host and clean_host != "localhost" else client_ip
-        except Exception:
-            workload = client_ip
-        _DNS_CACHE[client_ip] = (workload, now)
+        now = time.time()
+        cached = _DNS_CACHE.get(client_ip)
+        if cached and (now - cached[1] < 300):
+            workload = cached[0]
+        else:
+            try:
+                hostname, _, _ = socket.gethostbyaddr(client_ip)
+                clean_host = hostname.split(".")[0]
+                workload = clean_host if clean_host and clean_host != "localhost" else client_ip
+            except Exception:
+                workload = client_ip
+            _DNS_CACHE[client_ip] = (workload, now)
 
     ua = (user_agent or "").lower()
     runtime = ""
@@ -376,10 +378,125 @@ def log_request(endpoint, method, caller, status_code, body_bytes):
         (endpoint, method, caller, status_code, payload_hash, len(body_bytes), time.time()),
     )
 
+def get_original_destination(sock: socket.socket):
+    """Extracts the pre-NAT destination IP & port on Linux iptables REDIRECT sockets."""
+    try:
+        dst = sock.getsockopt(socket.SOL_IP, SO_ORIGINAL_DST, 16)
+        port, ip_raw = struct.unpack("!2xH4s8x", dst)
+        return socket.inet_ntoa(ip_raw), port
+    except Exception:
+        return None, None
+
+def extract_tls_sni(client_hello: bytes) -> str:
+    """Parses the unencrypted TLS ClientHello SNI extension to identify HTTPS hostnames cleanly."""
+    try:
+        if len(client_hello) < 43 or client_hello[0] != 0x16 or client_hello[5] != 0x01:
+            return ""
+        pos = 43
+        sess_len = client_hello[pos]
+        pos += 1 + sess_len
+        cipher_len = struct.unpack("!H", client_hello[pos:pos + 2])[0]
+        pos += 2 + cipher_len
+        comp_len = client_hello[pos]
+        pos += 1 + comp_len
+        ext_end = pos + 2 + struct.unpack("!H", client_hello[pos:pos + 2])[0]
+        pos += 2
+        while pos + 4 <= ext_end and pos + 4 <= len(client_hello):
+            ext_type, ext_len = struct.unpack("!HH", client_hello[pos:pos + 4])
+            pos += 4
+            if ext_type == 0x0000 and pos + 5 <= len(client_hello):
+                name_len = struct.unpack("!H", client_hello[pos + 3:pos + 5])[0]
+                return client_hello[pos + 5:pos + 5 + name_len].decode("ascii", errors="ignore")
+            pos += ext_len
+    except Exception:
+        pass
+    return ""
+
+def handle_transparent_tls_client(client_sock: socket.socket, client_addr: tuple):
+    """Handles transparent iptables-redirected HTTPS (port 443) connections via SNI inspection."""
+    client_sock.settimeout(15)
+    client_ip = client_addr[0]
+    caller = resolve_caller_identity(client_ip, "Transparent-Sidecar")
+    remote_sock = None
+    try:
+        orig_ip, orig_port = get_original_destination(client_sock)
+        first_chunk = client_sock.recv(4096)
+        if not first_chunk:
+            client_sock.close()
+            return
+
+        sni_host = extract_tls_sni(first_chunk)
+        target_host = sni_host or orig_ip
+        target_port = orig_port or 443
+
+        if not target_host or target_host in ("127.0.0.1", "0.0.0.0"):
+            client_sock.close()
+            return
+
+        target_label = f"https://{target_host}:{target_port}"
+
+        if is_quarantined(target_label):
+            log_request(target_label, "TRANSPARENT_TLS", caller, 200, b"QUARANTINED")
+            client_sock.close()
+            return
+
+        if is_blocked_destination(target_host):
+            security_audit_log("SSRF_BLOCKED", f"Blocked transparent TLS to {target_label}", client_ip)
+            client_sock.close()
+            return
+
+        remote_sock = socket.create_connection((target_host, target_port), timeout=10)
+        remote_sock.sendall(first_chunk)
+
+        total_bytes = len(first_chunk)
+        sockets = [client_sock, remote_sock]
+        while True:
+            readable, _, exceptional = select.select(sockets, [], sockets, 30)
+            if exceptional or not readable:
+                break
+            for s in readable:
+                data = s.recv(8192)
+                if not data:
+                    log_request(target_label, "TRANSPARENT_TLS", caller, 200, str(total_bytes).encode())
+                    return
+                total_bytes += len(data)
+                if s is client_sock:
+                    remote_sock.sendall(data)
+                else:
+                    client_sock.sendall(data)
+    except Exception as e:
+        if "target_label" in locals():
+            log_request(target_label, "TRANSPARENT_TLS", caller, 502, str(e).encode())
+    finally:
+        try:
+            client_sock.close()
+        except Exception:
+            pass
+        if remote_sock:
+            try:
+                remote_sock.close()
+            except Exception:
+                pass
+
+def start_transparent_tls_listener():
+    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    srv.bind(("0.0.0.0", TRANSPARENT_TLS_PORT))
+    srv.listen(64)
+    while True:
+        try:
+            c_sock, c_addr = srv.accept()
+            threading.Thread(target=handle_transparent_tls_client, args=(c_sock, c_addr), daemon=True).start()
+        except Exception:
+            pass
+
 class GhostProxyHandler(BaseHTTPRequestHandler):
     timeout = 15
 
     def _check_proxy_auth(self) -> bool:
+        # Transparent iptables-redirected connections on TRANSPARENT_HTTP_PORT bypass Proxy-Auth
+        if self.server.server_address[1] == TRANSPARENT_HTTP_PORT:
+            return True
         if not PROXY_TOKEN:
             return True
         client_ip = self.client_address[0]
@@ -470,7 +587,16 @@ class GhostProxyHandler(BaseHTTPRequestHandler):
         if not self._check_proxy_auth():
             return
 
-        target_url = self.path
+        # Reconstruct full URL if request arrived via transparent iptables REDIRECT (relative path + Host header)
+        if self.path.startswith("/"):
+            host_hdr = self.headers.get("Host", "")
+            if not host_hdr:
+                self.send_error(400, "Missing Host header on transparent HTTP redirect")
+                return
+            target_url = f"http://{host_hdr}{self.path}"
+        else:
+            target_url = self.path
+
         if len(target_url) > MAX_URL_LENGTH:
             self.send_error(414, "URI Too Long")
             return
@@ -802,14 +928,13 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
             </tr>"""
 
         if not rows_html:
-            rows_html = '<tr><td colspan="7" style="text-align:center;color:#8b949e;padding:24px;">Awaiting outbound proxy traffic on port 8888...</td></tr>'
+            rows_html = '<tr><td colspan="7" style="text-align:center;color:#8b949e;padding:24px;">Awaiting outbound proxy or transparent sidecar traffic...</td></tr>'
 
         enterprise_badge = (
             f'<span style="color:#3fb950;">Auto-Quarantine: ON (&ge;{AUTO_QUARANTINE_MIN_CALLS} calls) • /metrics: ACTIVE</span>'
             if IS_ENTERPRISE
             else '<span style="color:#8b949e;">Growth Tier (Manual Quarantine • Upgrade to Enterprise for Auto-Quarantine &amp; Prometheus)</span>'
         )
-        tls_badge = "HTTPS/TLS 1.3" if TLS_ENABLED else "HTTP (Internal ClusterIP)"
         metrics_btn = '<a href="/metrics" class="export-btn">Prometheus /metrics</a>' if IS_ENTERPRISE else ""
 
         html_page = f"""<!DOCTYPE html>
@@ -852,7 +977,7 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
     <div class="header">
         <div>
             <div class="title">GhostLink {html.escape(LICENSE_INFO['tier'])}</div>
-            <div class="subtitle">Licensed to: <strong>{html.escape(LICENSE_INFO['org'])}</strong> (Valid until {exp_str}) • Storage: <strong>{DB_KEY_MODE}</strong> • {enterprise_badge}</div>
+            <div class="subtitle">Licensed to: <strong>{html.escape(LICENSE_INFO['org'])}</strong> (Valid until {exp_str}) • Sidecar Ports: <strong>8890/8891</strong> • {enterprise_badge}</div>
         </div>
         <div class="export-bar">
             {metrics_btn}
@@ -912,8 +1037,11 @@ if __name__ == "__main__":
     init_db()
     print(f"[*] Asymmetric License Verified: {LICENSE_INFO['org']} ({LICENSE_INFO['tier']})")
     print(f"[*] Storage Encryption Active: {DB_KEY_MODE} ({DB_FILE})")
+    print(f"[*] Listeners: Proxy=:8888 | UI=:8889 | Transparent HTTP=:8890 | Transparent TLS=:8891")
     if AUTO_GENERATED_PWD:
         print(f"[!] GHOSTLINK_ADMIN_PASSWORD not set. Generated one-time admin password: {ADMIN_PASSWORD}")
     threading.Thread(target=background_watcher, daemon=True).start()
     threading.Thread(target=run_server, args=(PROXY_PORT, GhostProxyHandler, False), daemon=True).start()
+    threading.Thread(target=run_server, args=(TRANSPARENT_HTTP_PORT, GhostProxyHandler, False), daemon=True).start()
+    threading.Thread(target=start_transparent_tls_listener, daemon=True).start()
     run_server(DASHBOARD_PORT, DashboardUIHandler, use_tls=TLS_ENABLED)

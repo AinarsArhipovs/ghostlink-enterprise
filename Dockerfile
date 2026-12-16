@@ -15,7 +15,7 @@ ENV GHOSTLINK_DB_PATH="/data/ghostlink_enterprise.db.enc"
 ENV GHOSTLINK_PROXY_PORT=8888
 ENV GHOSTLINK_DASHBOARD_PORT=8889
 
-EXPOSE 8888 8889
+EXPOSE 8888 8889 8890 8891
 
 HEALTHCHECK --interval=30s --timeout=3s \
   CMD wget -qO- http://localhost:8889/healthz || exit 1
