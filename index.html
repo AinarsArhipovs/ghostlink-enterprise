@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>GhostLink Enterprise | Stop Paying for Zombie APIs & Shadow Cloud Waste</title>
+    <title>GhostLink Enterprise | Stop Paying for Zombie APIs, AI Loops & AWS NAT Waste</title>
     <style>
         :root {
             --bg: #090d16;
@@ -88,13 +88,13 @@
             font-weight: 800;
             line-height: 1.12;
             letter-spacing: -1.2px;
-            max-width: 880px;
+            max-width: 890px;
             margin: 0 auto 20px;
         }
         .hero p {
             font-size: clamp(16px, 2.5vw, 19px);
             color: var(--muted);
-            max-width: 670px;
+            max-width: 690px;
             margin: 0 auto 32px;
         }
         .hero-ctas { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
@@ -152,7 +152,7 @@
         .dot.r { background: #ef4444; } .dot.y { background: #f59e0b; } .dot.g { background: #10b981; }
         .window-title { font-size: 11px; color: var(--muted); font-family: monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-        .slide { display: none; padding: 24px; min-height: 325px; animation: fadeIn 0.3s ease; }
+        .slide { display: none; padding: 24px; min-height: 335px; animation: fadeIn 0.3s ease; }
         .slide.active { display: block; }
         @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
 
@@ -188,20 +188,13 @@
         .ok { color: #34d399; }
         .dim { color: #6b7280; }
 
-        /* Slide 2: Architecture Flow */
-        .flow-grid { display: grid; grid-template-columns: 1fr auto 1.2fr auto 1fr; gap: 12px; align-items: center; margin-top: 8px; }
-        .flow-box { background: #111827; border: 1px solid #374151; border-radius: 10px; padding: 14px; text-align: center; }
-        .flow-box.highlight { border-color: var(--primary); background: #131c31; }
-        .flow-arrow { color: var(--primary); font-weight: 800; font-size: 20px; text-align: center; }
-        .flow-tag { font-size: 11px; padding: 3px 8px; border-radius: 99px; font-weight: 700; display: inline-block; margin-top: 8px; }
-
-        /* Slide 3: Mini Dashboard UI */
+        /* Slide 2: Mini Dashboard UI */
         .mini-kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 16px; }
         .mini-kpi { background: #111827; border: 1px solid #1f2937; border-radius: 8px; padding: 12px; }
         .mini-kpi span { font-size: 10.5px; color: var(--muted); text-transform: uppercase; display: block; }
         .mini-kpi strong { display: block; font-size: 20px; margin-top: 4px; }
         .table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
-        .mini-table { width: 100%; min-width: 620px; border-collapse: collapse; font-size: 12.5px; }
+        .mini-table { width: 100%; min-width: 650px; border-collapse: collapse; font-size: 12.5px; }
         .mini-table th, .mini-table td { padding: 10px 10px; border-bottom: 1px solid #1f2937; text-align: left; }
         .mini-table th { color: var(--muted); font-size: 11px; }
         .caller-pill { background: #1f2937; border: 1px solid #374151; padding: 2px 6px; border-radius: 4px; font-family: monospace; font-size: 11px; color: #e5e7eb; }
@@ -210,6 +203,7 @@
         .b-warn { background: rgba(245, 158, 11, 0.15); color: #fbbf24; }
         .b-purple { background: rgba(163, 113, 247, 0.18); color: #d2a8ff; }
         .b-ok { background: rgba(16, 185, 129, 0.15); color: #34d399; }
+        .fix-pill { background: #1e293b; border: 1px solid #38bdf8; color: #7dd3fc; padding: 2px 8px; border-radius: 4px; font-size: 11px; font-weight: 600; }
 
         /* Slide 4: Slack UI */
         .slack-card {
@@ -217,15 +211,15 @@
             border: 1px solid #2c2d30;
             border-radius: 10px;
             padding: 16px;
-            max-width: 620px;
+            max-width: 640px;
             margin: 4px auto;
         }
         .slack-header { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
         .slack-avatar { width: 36px; height: 36px; flex-shrink: 0; background: var(--primary); border-radius: 6px; display: flex; align-items: center; justify-content: center; font-weight: 800; }
         .slack-app-badge { background: #2c2d30; color: #d1d2d3; font-size: 10px; padding: 2px 5px; border-radius: 3px; font-weight: 700; }
-        .slack-attachment { border-left: 4px solid var(--danger); padding-left: 12px; }
+        .slack-attachment { border-left: 4px solid var(--accent); padding-left: 12px; }
         .slack-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; font-size: 13px; }
-        .slack-code { background: #2c2d30; padding: 3px 6px; border-radius: 4px; color: #f87171; font-size: 12px; word-break: break-all; display: inline-block; margin-top: 2px; }
+        .slack-code { background: #2c2d30; padding: 3px 6px; border-radius: 4px; color: #93c5fd; font-size: 11.5px; word-break: break-all; display: inline-block; margin-top: 2px; }
 
         /* Value Props Grid */
         .section { padding: 64px 0; border-top: 1px solid var(--border); }
@@ -373,8 +367,6 @@
             .hero-ctas .btn { width: 100%; }
             .slide-tabs { grid-template-columns: 1fr 1fr; }
             .slide { padding: 18px; min-height: auto; }
-            .flow-grid { grid-template-columns: 1fr; }
-            .flow-arrow { transform: rotate(90deg); margin: -4px 0; }
             .mini-kpis { grid-template-columns: 1fr; }
             .slack-fields { grid-template-columns: 1fr; }
             .calc-box { padding: 22px 18px; gap: 24px; }
@@ -390,7 +382,7 @@
         <div class="logo">👻 GhostLink <span style="color:var(--primary);font-size:11px;font-weight:700;">ENTERPRISE</span></div>
         <div class="nav-links">
             <a href="#showcase">Live Tour</a>
-            <a href="#how-it-works">Architecture</a>
+            <a href="#how-it-works">Capabilities</a>
             <a href="#calculator">ROI Calculator</a>
             <a href="#pricing">Pricing</a>
             <a href="#pricing" class="btn btn-primary" style="padding: 8px 14px; font-size: 13.5px; min-height: 38px;">Get License</a>
@@ -399,9 +391,9 @@
 
     <!-- HERO -->
     <section class="hero">
-        <div class="pill">Kernel-Level Transparent Sidecar • AES-256-GCM Encrypted • Cosign Verified</div>
-        <h1>Stop Paying Cloud Bills for Zombie APIs &amp; Forgotten Cron Jobs</h1>
-        <p>GhostLink intercepts outbound microservice traffic at the Linux kernel layer—even when apps ignore <code>HTTP_PROXY</code>—pinpoints offending workloads, and quarantines wasted cloud spend automatically.</p>
+        <div class="pill">Kernel-Level Transparent Sidecar • Terraform Fix Generator • AWS &amp; AI Spend Engine</div>
+        <h1>Stop Paying Cloud Bills for Zombie APIs, AI Loops &amp; AWS NAT Waste</h1>
+        <p>GhostLink intercepts outbound microservice traffic at the Linux kernel layer—even when apps ignore <code>HTTP_PROXY</code>—calculates real AWS egress &amp; AI inference waste, and generates instant Terraform &amp; Kubernetes fixes.</p>
         <div class="hero-ctas">
             <a href="#pricing" class="btn btn-primary">Deploy GhostLink Today →</a>
             <a href="#calculator" class="btn btn-outline">Calculate Your Cloud Waste</a>
@@ -416,15 +408,15 @@
                 </button>
                 <button class="slide-tab" onclick="goToSlide(1)">
                     <span class="slide-tab-num">Step 02</span>
-                    <span class="slide-tab-title">Kernel Sidecar &amp; SNI</span>
+                    <span class="slide-tab-title">AWS &amp; AI Cost Engine</span>
                 </button>
                 <button class="slide-tab" onclick="goToSlide(2)">
                     <span class="slide-tab-num">Step 03</span>
-                    <span class="slide-tab-title">Zombie Quarantine</span>
+                    <span class="slide-tab-title">Terraform Fix Generator</span>
                 </button>
                 <button class="slide-tab" onclick="goToSlide(3)">
                     <span class="slide-tab-num">Step 04</span>
-                    <span class="slide-tab-title">Instant Slack Alerts</span>
+                    <span class="slide-tab-title">Weekly CTO Digest</span>
                 </button>
             </div>
 
@@ -445,96 +437,87 @@
 
 <span class="ok">[✓] Asymmetric License Verified: Acme FinTech Ltd (ENTERPRISE)</span>
 <span class="ok">[✓] Storage Encryption Active: CUSTOMER-MANAGED AES-256-GCM</span>
-<span class="ok">[✓] Listeners: Proxy=:8888 | UI=:8889 (mTLS) | Sidecar=127.0.0.1:8890/8891</span></div>
+<span class="ok">[✓] Listeners: Proxy=0.0.0.0:8888 | UI=0.0.0.0:8889 (mTLS) | Sidecar=127.0.0.1:8890/8891</span></div>
                     </div>
                 </div>
 
-                <!-- SLIDE 2: KERNEL SIDECAR & TLS SNI -->
-                <div class="slide" data-title="architecture — kernel iptables sidecar + TLS SNI" data-caption="Our ephemeral initContainer redirects outbound port 80 &amp; 443 traffic at the kernel level—catching Node.js, Go, and Rust apps that ignore HTTP_PROXY.">
-                    <div class="flow-grid">
-                        <div class="flow-box">
-                            <div style="font-size:24px;">⚙️</div>
-                            <strong>Go / Node.js Pod</strong>
-                            <p style="font-size:12px;color:var(--muted);margin-top:4px;">Kernel <code>iptables</code> captures packets automatically</p>
-                        </div>
-                        <div class="flow-arrow">→</div>
-                        <div class="flow-box highlight">
-                            <div style="font-size:24px;">👻</div>
-                            <strong>GhostLink Sidecar</strong>
-                            <p style="font-size:12px;color:#93c5fd;margin-top:4px;">TLS ClientHello SNI inspection + SHA-256 fingerprinting</p>
-                            <span class="flow-tag b-warn">Zero PII • AES-256-GCM</span>
-                        </div>
-                        <div class="flow-arrow">→</div>
-                        <div class="flow-box">
-                            <div style="font-size:24px;">☁️</div>
-                            <strong>External &amp; Internal APIs</strong>
-                            <p style="font-size:12px;color:var(--muted);margin-top:4px;">Catches dead 404s, plain HTTP, &amp; stale loops</p>
-                        </div>
-                    </div>
-                    <div style="margin-top:20px;background:#111827;border:1px solid #1f2937;border-radius:8px;padding:14px;font-size:13px;color:#d1d5db;">
-                        <strong>Zero Bypass Guarantee:</strong> Even if an application ignores <code>HTTP_PROXY</code>, kernel-level redirection captures every outbound call and attributes it to <code>billing-worker (Go)</code>.
-                    </div>
-                </div>
-
-                <!-- SLIDE 3: WEB UI & ZOMBIE QUARANTINE -->
-                <div class="slide" data-title="https://ghostlink.internal:8889 — Executive Dashboard" data-caption="Stop runaway cloud spend in 1 second with 1-click Zombie Quarantine (or Autonomous 24/7 Auto-Quarantine on Enterprise) and export SOC2 CSV/JSON audits.">
+                <!-- SLIDE 2: AWS & AI COST ENGINE -->
+                <div class="slide" data-title="https://ghostlink.internal:8889 — Executive Dashboard" data-caption="GhostLink automatically classifies AI/LLM inference spend, AWS NAT Gateway S3 bypasses, and dead zombie loops—with 1-click Quarantine and Fix buttons.">
                     <div class="mini-kpis">
-                        <div class="mini-kpi"><span>Est. Annual Recoverable Waste</span><strong style="color:var(--accent);">£42,850.00</strong></div>
-                        <div class="mini-kpi"><span>Zombie Endpoints Flagged</span><strong style="color:var(--primary);">4</strong></div>
+                        <div class="mini-kpi"><span>Est. Annual Recoverable Waste</span><strong style="color:var(--accent);">£61,420.00</strong></div>
+                        <div class="mini-kpi"><span>Zombie &amp; Egress Issues</span><strong style="color:var(--primary);">4</strong></div>
                         <div class="mini-kpi"><span>Unencrypted Security Risks</span><strong style="color:var(--danger);">1</strong></div>
                     </div>
                     <div class="table-scroll">
                         <table class="mini-table">
                             <thead>
-                                <tr><th>Destination Endpoint</th><th>Primary Caller</th><th>Annual Waste</th><th>Diagnosis</th></tr>
+                                <tr><th>Destination Endpoint &amp; Category</th><th>Primary Caller</th><th>Annual Waste</th><th>Diagnosis</th><th>Remediation</th></tr>
                             </thead>
                             <tbody>
                                 <tr>
-                                    <td style="font-family:monospace;font-size:11.5px;color:#93c5fd;">https://billing-v1.internal</td>
-                                    <td><span class="caller-pill">billing-worker (Go)</span></td>
-                                    <td style="color:var(--accent);font-weight:700;">£24,100/yr</td>
-                                    <td><span class="pill-badge b-purple">AUTO-QUARANTINED (Waste Stopped)</span></td>
+                                    <td style="font-family:monospace;font-size:11.5px;color:#93c5fd;">https://openai.com<div style="font-size:10px;color:#9ca3af;">AI / LLM Inference</div></td>
+                                    <td><span class="caller-pill">support-agent (Python)</span></td>
+                                    <td style="color:var(--accent);font-weight:700;">£28,400/yr</td>
+                                    <td><span class="pill-badge b-purple">AUTO-QUARANTINED</span></td>
+                                    <td><span class="fix-pill">Get Fix</span></td>
                                 </tr>
                                 <tr>
-                                    <td style="font-family:monospace;font-size:11.5px;color:#93c5fd;">https://vendor-sync.com</td>
-                                    <td><span class="caller-pill">order-sync (Node.js)</span></td>
-                                    <td style="color:var(--accent);font-weight:700;">£18,750/yr</td>
-                                    <td><span class="pill-badge b-warn">STALE ZOMBIE (Identical Loop)</span></td>
+                                    <td style="font-family:monospace;font-size:11.5px;color:#93c5fd;">https://amazonaws.com<div style="font-size:10px;color:#9ca3af;">AWS NAT Bypass</div></td>
+                                    <td><span class="caller-pill">analytics-etl (Go)</span></td>
+                                    <td style="color:var(--accent);font-weight:700;">£19,200/yr</td>
+                                    <td><span class="pill-badge b-warn">NAT EGRESS WASTE</span></td>
+                                    <td><span class="fix-pill">Get Fix</span></td>
                                 </tr>
                                 <tr>
-                                    <td style="font-family:monospace;font-size:11.5px;color:#93c5fd;">http://partner-feed.io</td>
-                                    <td><span class="caller-pill">etl-runner (Python)</span></td>
-                                    <td>—</td>
-                                    <td><span class="pill-badge b-danger">SECURITY RISK (Plain HTTP)</span></td>
-                                </tr>
-                                <tr>
-                                    <td style="font-family:monospace;font-size:11.5px;color:#93c5fd;">https://stripe.com</td>
-                                    <td><span class="caller-pill">checkout-api (Python)</span></td>
-                                    <td>—</td>
-                                    <td><span class="pill-badge b-ok">HEALTHY</span></td>
+                                    <td style="font-family:monospace;font-size:11.5px;color:#93c5fd;">https://billing-v1.internal<div style="font-size:10px;color:#9ca3af;">REST / SaaS API</div></td>
+                                    <td><span class="caller-pill">cron-sync (Node.js)</span></td>
+                                    <td style="color:var(--accent);font-weight:700;">£13,820/yr</td>
+                                    <td><span class="pill-badge b-danger">DEAD ZOMBIE (404)</span></td>
+                                    <td><span class="fix-pill">Get Fix</span></td>
                                 </tr>
                             </tbody>
                         </table>
                     </div>
                 </div>
 
-                <!-- SLIDE 4: SLACK ALERT -->
-                <div class="slide" data-title="Slack — #finops-alerts" data-caption="Engineers receive actionable Block Kit alerts in Slack naming the exact source workload, target endpoint, and annual waste stopped.">
+                <!-- SLIDE 3: TERRAFORM FIX GENERATOR -->
+                <div class="slide" data-title="https://ghostlink.internal — Auto-Remediation Generator" data-caption="Click 'Get Fix' on any offending endpoint to generate copy-paste Terraform (aws_vpc_endpoint) or Kubernetes NetworkPolicy code in 1 second.">
+                    <div class="mono-scroll">
+                        <div class="mono"><span class="dim"># Terraform Fix: Eliminate AWS NAT Gateway Egress Fees (amazonaws.com)</span>
+<span class="dim"># Eliminates £0.036/GB NAT Gateway processing &amp; internet egress fees immediately.</span>
+
+<span class="cmd">resource</span> <span class="ok">"aws_vpc_endpoint" "ghostlink_s3_fix"</span> {
+  vpc_id            = var.vpc_id
+  service_name      = <span class="ok">"com.amazonaws.${var.aws_region}.s3"</span>
+  vpc_endpoint_type = <span class="ok">"Gateway"</span>
+  route_table_ids   = var.private_route_table_ids
+  tags = {
+    ManagedBy = <span class="ok">"GhostLink-FinOps-Remediation"</span>
+    Workload  = <span class="ok">"analytics-etl"</span>
+  }
+}</div>
+                    </div>
+                </div>
+
+                <!-- SLIDE 4: WEEKLY EXECUTIVE SLACK DIGEST -->
+                <div class="slide" data-title="Slack — #finops-executive-digest" data-caption="Every Monday morning (or on demand), GhostLink posts a Weekly FinOps Digest to Slack summarizing total annualized £ savings and top offending workloads.">
                     <div class="slack-card">
                         <div class="slack-header">
                             <div class="slack-avatar">👻</div>
                             <div>
-                                <div style="font-weight:700;font-size:14.5px;">GhostLink FinOps <span class="slack-app-badge">APP</span> <span style="font-size:11.5px;color:#9ca3af;font-weight:400;margin-left:4px;">09:41 AM</span></div>
-                                <div style="font-size:12px;color:#9ca3af;">Posted in #finops-alerts</div>
+                                <div style="font-weight:700;font-size:14.5px;">GhostLink FinOps <span class="slack-app-badge">APP</span> <span style="font-size:11.5px;color:#9ca3af;font-weight:400;margin-left:4px;">Monday 09:00 AM</span></div>
+                                <div style="font-size:12px;color:#9ca3af;">GhostLink Weekly FinOps Digest — Acme FinTech Ltd</div>
                             </div>
                         </div>
                         <div class="slack-attachment">
-                            <div style="font-weight:700;font-size:14.5px;margin-bottom:6px;">👻 GhostLink FinOps &amp; Security Alert</div>
+                            <div style="font-weight:700;font-size:14.5px;margin-bottom:6px;">📊 Weekly Cloud &amp; AI Savings Summary</div>
                             <div class="slack-fields">
-                                <div><strong style="color:#9ca3af;">Source Workload:</strong><br><code style="color:#93c5fd;">billing-worker (Go)</code></div>
-                                <div><strong style="color:#9ca3af;">Est. Annual Waste:</strong><br><span style="color:#34d399;font-weight:700;">£24,100.00 / yr</span></div>
-                                <div style="grid-column: 1 / -1;"><strong style="color:#9ca3af;">Target Endpoint:</strong><br><code class="slack-code">https://billing-v1.internal</code></div>
-                                <div style="grid-column: 1 / -1;"><strong style="color:#9ca3af;">Diagnosis:</strong><br>AUTO-QUARANTINED (Enterprise Self-Healing — Blocked 18,200 consecutive 404 calls)</div>
+                                <div><strong style="color:#9ca3af;">Annualized Savings Identified:</strong><br><span style="color:#34d399;font-weight:700;">£61,420.00 / yr</span></div>
+                                <div><strong style="color:#9ca3af;">Active Zombie &amp; Egress Issues:</strong><br><strong style="color:#f9fafb;">4 Workloads Flagged</strong></div>
+                                <div style="grid-column: 1 / -1;"><strong style="color:#9ca3af;">Top Cost-Saving Opportunities:</strong><br>
+                                    <code class="slack-code">• support-agent (Python) → https://openai.com (£28,400/yr)</code><br>
+                                    <code class="slack-code">• analytics-etl (Go) → https://amazonaws.com (£19,200/yr)</code>
+                                </div>
                             </div>
                         </div>
                     </div>
@@ -554,21 +537,21 @@
     <!-- HOW IT WORKS -->
     <section id="how-it-works" class="section">
         <div class="section-header">
-            <h2>Engineered for Zero-Trust Kubernetes &amp; FinOps Teams</h2>
-            <p>Heavy APM suites cost £50k/year and require invasive SDK instrumentation. GhostLink operates transparently at the kernel and proxy layer.</p>
+            <h2>Detect, Quantify &amp; Fix Cloud Waste Automatically</h2>
+            <p>Heavy APM suites cost £50k/year and require invasive SDK changes. GhostLink works at the Linux kernel layer and writes the Terraform/YAML fixes for your team.</p>
         </div>
         <div class="grid-3">
             <div class="card">
-                <h3>1. Kernel-Level Transparent Sidecar</h3>
-                <p>Ephemeral <code>iptables</code> <code>initContainer</code> intercepts ports 80 &amp; 443 with TLS SNI inspection—catching Go, Node.js, and Rust workloads that ignore <code>HTTP_PROXY</code>.</p>
+                <h3>1. AWS Egress &amp; AI Spend Engine</h3>
+                <p>Calculates real AWS/GCP NAT Gateway egress costs (£0.108/GB) and metered OpenAI, Anthropic, Stripe, and Twilio spend—catching AWS S3 VPC Endpoint bypasses instantly.</p>
             </div>
             <div class="card">
-                <h3>2. Autonomous Zombie Quarantine</h3>
-                <p>Halt runaway API bills in 1 click or automatically 24/7 on Enterprise. GhostLink blocks failing endpoints locally before external API or NAT egress fees accrue.</p>
+                <h3>2. 1-Click Terraform &amp; K8s Fix Generator</h3>
+                <p>Stop wasting hours writing boilerplate. Click <strong>Get Fix</strong> on any flagged endpoint to generate copy-paste <code>aws_vpc_endpoint</code> Terraform or Kubernetes <code>NetworkPolicy</code> code.</p>
             </div>
             <div class="card">
-                <h3>3. Bank-Grade Security &amp; Air-Gap</h3>
-                <p>Zero PII stored on disk, AES-256-GCM database encryption at rest, ECDSA P-256 licensing, Sigstore Cosign signed images, and Restricted Pod Security compliance.</p>
+                <h3>3. Kernel Sidecar &amp; Weekly CTO Digest</h3>
+                <p>Ephemeral <code>iptables</code> sidecar captures Go, Node.js, and Rust workloads that ignore <code>HTTP_PROXY</code>, while automated Monday Slack digests keep leadership updated on £ saved.</p>
             </div>
         </div>
     </section>
@@ -576,8 +559,8 @@
     <!-- INTERACTIVE ROI CALCULATOR -->
     <section id="calculator" class="section">
         <div class="section-header">
-            <h2>Estimate Your Hidden API &amp; Egress Waste</h2>
-            <p>Industry audits show 12%–22% of internal microservice traffic hits deprecated or redundant endpoints.</p>
+            <h2>Estimate Your Hidden API, AI &amp; NAT Egress Waste</h2>
+            <p>Industry audits show 12%–22% of internal microservice traffic hits deprecated endpoints, runaway AI loops, or unrouted AWS NAT gateways.</p>
         </div>
         <div class="calc-box">
             <div>
@@ -595,7 +578,7 @@
                     </div>
                     <input type="range" id="waste-slider" min="5" max="40" step="1" value="15">
                 </div>
-                <p style="font-size: 13px; color: var(--muted);">*Based on blended AWS/GCP NAT Gateway egress, compute overhead, and metered third-party API call fees (£0.45 per 1k calls).</p>
+                <p style="font-size: 13px; color: var(--muted);">*Based on blended AWS/GCP NAT Gateway egress (£0.108/GB), compute overhead, and metered API/LLM inference fees (£0.45 per 1k calls).</p>
             </div>
             <div class="roi-result">
                 <div style="font-size: 13px; text-transform: uppercase; letter-spacing: 1px; color: var(--muted);">Projected Annual Savings</div>
@@ -616,15 +599,15 @@
             <!-- GROWTH PLAN -->
             <div class="price-card">
                 <h3>Growth Team</h3>
-                <p style="color: var(--muted); font-size: 14px;">Full kernel-level visibility &amp; manual quarantine for scaling engineering teams.</p>
+                <p style="color: var(--muted); font-size: 14px;">Full kernel-level visibility, cost engine &amp; Terraform fix generator for scaling teams.</p>
                 <div class="price">£1,490 <span>/ year</span></div>
                 <div class="plan-divider" style="color: var(--muted);">Included Core Capabilities</div>
                 <ul class="features">
                     <li><strong>Up to 3 Production Clusters / Nodes</strong></li>
                     <li>Kernel Transparent Sidecar (<code>iptables</code> + TLS SNI)</li>
-                    <li>Zero-Config Pod &amp; Runtime Caller Attribution</li>
-                    <li>1-Click Manual Zombie Quarantine Circuit Breaker</li>
-                    <li>Real-Time Slack FinOps &amp; Security Alerts</li>
+                    <li>AWS/GCP NAT Egress &amp; AI/LLM Spend Calculator</li>
+                    <li>1-Click Terraform &amp; Kubernetes Fix Code Generator</li>
+                    <li>1-Click Manual Zombie Quarantine &amp; Weekly Slack Digest</li>
                     <li>AES-256-GCM Encrypted Storage &amp; Zero-PII Core</li>
                     <li>One-Click CSV &amp; JSON Compliance Audit Exports</li>
                 </ul>
@@ -640,7 +623,7 @@
                 <div class="plan-divider">Everything in Growth Team, Plus:</div>
                 <ul class="features">
                     <li><strong>Unlimited Kubernetes Clusters, Nodes &amp; VPCs</strong></li>
-                    <li class="ent-item"><div><strong>Autonomous 24/7 Self-Healing Auto-Quarantine</strong> <span class="ent-pill">Enterprise</span><br><span style="font-size:12.5px;color:var(--muted);">Automatically stops runaway 4xx/5xx API loops while your team sleeps.</span></div></li>
+                    <li class="ent-item"><div><strong>Autonomous 24/7 Self-Healing Auto-Quarantine</strong> <span class="ent-pill">Enterprise</span><br><span style="font-size:12.5px;color:var(--muted);">Automatically stops runaway 4xx/5xx &amp; AI loops while your team sleeps.</span></div></li>
                     <li class="ent-item"><div><strong>Native Prometheus &amp; Grafana <code>/metrics</code> Exporter</strong> <span class="ent-pill">Enterprise</span><br><span style="font-size:12.5px;color:var(--muted);">Stream live £ savings and zombie gauges into Grafana or Datadog.</span></div></li>
                     <li class="ent-item"><div><strong>Mutual TLS (mTLS) Client-Certificate Admin Auth</strong> <span class="ent-pill">Enterprise</span><br><span style="font-size:12.5px;color:var(--muted);">Require cryptographic client certificates on port 8889 for InfoSec compliance.</span></div></li>
                     <li class="ent-item"><div><strong>HashiCorp Vault &amp; AWS Secrets Manager Support</strong> <span class="ent-pill">Enterprise</span><br><span style="font-size:12.5px;color:var(--muted);">Inject credentials via pre-existing Kubernetes Secrets (<code>existingSecret</code>).</span></div></li>
@@ -673,22 +656,22 @@
                             <td class="center chk-yes">✓</td>
                         </tr>
                         <tr>
-                            <td>Zero-Config Caller Workload Attribution</td>
+                            <td>AWS/GCP NAT Egress &amp; AI/LLM Spend Engine</td>
                             <td class="center chk-yes">✓</td>
                             <td class="center chk-yes">✓</td>
                         </tr>
                         <tr>
-                            <td>1-Click Manual Zombie Quarantine &amp; Slack Alerts</td>
+                            <td>1-Click Terraform &amp; Kubernetes Fix Generator</td>
+                            <td class="center chk-yes">✓</td>
+                            <td class="center chk-yes">✓</td>
+                        </tr>
+                        <tr>
+                            <td>1-Click Manual Zombie Quarantine &amp; Weekly Slack Digest</td>
                             <td class="center chk-yes">✓</td>
                             <td class="center chk-yes">✓</td>
                         </tr>
                         <tr>
                             <td>AES-256-GCM Encrypted DB, ECDSA Licensing &amp; Cosign SBOM</td>
-                            <td class="center chk-yes">✓</td>
-                            <td class="center chk-yes">✓</td>
-                        </tr>
-                        <tr>
-                            <td>CSV &amp; JSON Compliance Audit Exports</td>
                             <td class="center chk-yes">✓</td>
                             <td class="center chk-yes">✓</td>
                         </tr>
