@@ -2,7 +2,8 @@ FROM python:3.12-alpine
 
 WORKDIR /app
 
-# Create non-root user and persistent data volume for SQLite audit history
+RUN pip install --no-cache-dir cryptography
+
 RUN addgroup -S ghostlink && adduser -S ghostlink -G ghostlink \
     && mkdir -p /data && chown -R ghostlink:ghostlink /data
 

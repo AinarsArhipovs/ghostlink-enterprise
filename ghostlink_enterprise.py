@@ -17,8 +17,15 @@ import urllib.request
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-# --- COMMERCIAL & SECURITY CONFIGURATION ---
-VENDOR_MASTER_SECRET = b"GHOSTLINK-SUPER-SECRET-SIGNING-KEY-2026"
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+
+# --- PASTE YOUR GENERATED PUBLIC KEY BELOW (KEEP THE TRIPLE QUOTES) ---
+VENDOR_PUBLIC_KEY_PEM = b"""-----BEGIN PUBLIC KEY-----
+MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEGh32Tx6alnySqsPRR7FSGAo6AXXy
+aswISmSw2SkvcpuE1ATQIyT7Ccf0kRFIzI5ko1GA8xEfz4HEIfcxDYHb8w==
+-----END PUBLIC KEY-----"""
+
 DB_FILE = os.environ.get("GHOSTLINK_DB_PATH", "ghostlink_enterprise.db")
 PROXY_PORT = int(os.environ.get("GHOSTLINK_PROXY_PORT", 8888))
 DASHBOARD_PORT = int(os.environ.get("GHOSTLINK_DASHBOARD_PORT", 8889))
@@ -27,7 +34,8 @@ LICENSE_KEY = os.environ.get("GHOSTLINK_LICENSE_KEY", "")
 
 # Security Hardening Controls
 ADMIN_USER = os.environ.get("GHOSTLINK_ADMIN_USER", "admin")
-ADMIN_PASSWORD = os.environ.get("GHOSTLINK_ADMIN_PASSWORD", "")  # Set by customer to lock UI
+ADMIN_PASSWORD = os.environ.get("GHOSTLINK_ADMIN_PASSWORD", "")
+PROXY_TOKEN = os.environ.get("GHOSTLINK_PROXY_TOKEN", "")
 ALLOW_PRIVATE_TARGETS = os.environ.get("GHOSTLINK_ALLOW_PRIVATE", "false").lower() == "true"
 RETENTION_DAYS = int(os.environ.get("GHOSTLINK_RETENTION_DAYS", 7))
 
@@ -35,18 +43,16 @@ COST_PER_1K_CALLS = 0.45
 MONTHLY_MULTIPLIER = 720
 
 def validate_license(key: str) -> dict:
-    """Validates cryptographic signature and expiration date offline."""
+    """Verifies asymmetric ECDSA P-256 signature and expiration date offline."""
     if not key or not key.startswith("GL-") or "." not in key:
         print("[FATAL] Missing or malformed GHOSTLINK_LICENSE_KEY. Contact sales@ghostlink.io.")
         sys.exit(1)
 
     try:
-        body, provided_sig = key[3:].split(".", 1)
-        expected_sig = hmac.new(VENDOR_MASTER_SECRET, body.encode("utf-8"), hashlib.sha256).hexdigest()[:24]
-
-        if not hmac.compare_digest(provided_sig, expected_sig):
-            print("[FATAL] Invalid license signature. Key tampering detected.")
-            sys.exit(1)
+        body, sig_b64 = key[3:].split(".", 1)
+        signature = base64.urlsafe_b64decode(sig_b64.encode("utf-8"))
+        public_key = serialization.load_pem_public_key(VENDOR_PUBLIC_KEY_PEM)
+        public_key.verify(signature, body.encode("utf-8"), ec.ECDSA(hashes.SHA256()))
 
         payload = json.loads(base64.urlsafe_b64decode(body.encode("utf-8")).decode("utf-8"))
         if time.time() > payload["exp"]:
@@ -56,13 +62,13 @@ def validate_license(key: str) -> dict:
 
         return payload
     except Exception as e:
-        print(f"[FATAL] License verification error: {e}")
+        print(f"[FATAL] Invalid or forged license signature: {e}")
         sys.exit(1)
 
 LICENSE_INFO = validate_license(LICENSE_KEY)
 
 def is_blocked_destination(hostname: str) -> bool:
-    """Prevents SSRF attacks against cloud metadata endpoints (169.254.169.254) and localhost."""
+    """Blocks SSRF against cloud metadata endpoints (169.254.169.254) and loopback."""
     if ALLOW_PRIVATE_TARGETS:
         return False
     try:
@@ -82,26 +88,19 @@ def init_db():
     c.execute("""
         CREATE TABLE IF NOT EXISTS traffic_log (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
-            endpoint TEXT,
-            method TEXT,
-            status_code INTEGER,
-            payload_hash TEXT,
-            bytes_transferred INTEGER,
-            timestamp REAL
+            endpoint TEXT, method TEXT, status_code INTEGER,
+            payload_hash TEXT, bytes_transferred INTEGER, timestamp REAL
         )
     """)
     c.execute("""
         CREATE TABLE IF NOT EXISTS alerted_endpoints (
-            endpoint TEXT PRIMARY KEY,
-            alert_type TEXT,
-            alerted_at REAL
+            endpoint TEXT PRIMARY KEY, alert_type TEXT, alerted_at REAL
         )
     """)
     conn.commit()
     conn.close()
 
 def purge_old_logs():
-    """Enforces bounded disk usage by purging telemetry older than RETENTION_DAYS."""
     cutoff = time.time() - (RETENTION_DAYS * 86400)
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
@@ -140,7 +139,6 @@ def send_slack_alert(endpoint, diagnosis, est_annual_waste):
     }
 
     if not SLACK_WEBHOOK_URL:
-        print(f"[SLACK SIMULATION] {endpoint} | {diagnosis} | Waste: £{est_annual_waste:,.2f}/yr")
         return
 
     try:
@@ -151,8 +149,8 @@ def send_slack_alert(endpoint, diagnosis, est_annual_waste):
             method="POST",
         )
         urllib.request.urlopen(req, timeout=5)
-    except Exception as e:
-        print(f"[!] Slack webhook failed: {e}")
+    except Exception:
+        pass
 
 def log_request(endpoint, method, status_code, body_bytes):
     payload_hash = hashlib.sha256(body_bytes).hexdigest()[:12]
@@ -168,6 +166,20 @@ def log_request(endpoint, method, status_code, body_bytes):
     conn.close()
 
 class GhostProxyHandler(BaseHTTPRequestHandler):
+    def _is_proxy_authorized(self) -> bool:
+        """Prevents open-proxy abuse when GHOSTLINK_PROXY_TOKEN is configured."""
+        if not PROXY_TOKEN:
+            return True
+        auth = self.headers.get("Proxy-Authorization", "")
+        if not auth.startswith("Basic "):
+            return False
+        try:
+            decoded = base64.b64decode(auth[6:]).decode("utf-8")
+            _, _, token = decoded.partition(":")
+            return hmac.compare_digest(token, PROXY_TOKEN)
+        except Exception:
+            return False
+
     def do_GET(self):
         self._handle_http_proxy("GET")
 
@@ -181,7 +193,12 @@ class GhostProxyHandler(BaseHTTPRequestHandler):
         self._handle_http_proxy("DELETE")
 
     def do_CONNECT(self):
-        """Supports encrypted HTTPS tunneling without breaking end-to-end TLS."""
+        if not self._is_proxy_authorized():
+            self.send_response(407)
+            self.send_header("Proxy-Authenticate", 'Basic realm="GhostLink Proxy"')
+            self.end_headers()
+            return
+
         host, _, port_str = self.path.partition(":")
         port = int(port_str) if port_str else 443
         target_label = f"https://{host}:{port}"
@@ -217,6 +234,12 @@ class GhostProxyHandler(BaseHTTPRequestHandler):
             self.send_error(502, f"GhostLink Tunnel Error: {e}")
 
     def _handle_http_proxy(self, method):
+        if not self._is_proxy_authorized():
+            self.send_response(407)
+            self.send_header("Proxy-Authenticate", 'Basic realm="GhostLink Proxy"')
+            self.end_headers()
+            return
+
         target_url = self.path
         if not target_url.startswith("http://"):
             self.send_response(400)
@@ -234,7 +257,7 @@ class GhostProxyHandler(BaseHTTPRequestHandler):
 
         req = urllib.request.Request(target_url, data=post_data, method=method)
         for key, val in self.headers.items():
-            if key.lower() not in ["host", "content-length"]:
+            if key.lower() not in ["host", "content-length", "proxy-authorization"]:
                 req.add_header(key, val)
 
         try:
@@ -311,7 +334,6 @@ def analyze_traffic():
 
 class DashboardUIHandler(BaseHTTPRequestHandler):
     def _is_authenticated(self) -> bool:
-        """Enforces HTTP Basic Authentication when GHOSTLINK_ADMIN_PASSWORD is set."""
         if not ADMIN_PASSWORD:
             return True
         auth_header = self.headers.get("Authorization", "")
@@ -335,7 +357,7 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
             self.send_response(401)
             self.send_header("WWW-Authenticate", 'Basic realm="GhostLink Enterprise FinOps"')
             self.end_headers()
-            self.wfile.write(b"401 Unauthorized: Set GHOSTLINK_ADMIN_PASSWORD credentials.")
+            self.wfile.write(b"401 Unauthorized")
             return
 
         report, total_savings, zombie_count, security_risks = analyze_traffic()
@@ -366,8 +388,6 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
             </tr>"""
             for i in report
         ) or '<tr><td colspan="6" style="text-align:center;color:#8b949e;padding:24px;">Awaiting outbound proxy traffic on port 8888...</td></tr>'
-
-        auth_status = "PASSWORD PROTECTED" if ADMIN_PASSWORD else "UNPROTECTED (Set GHOSTLINK_ADMIN_PASSWORD)"
 
         html_page = f"""<!DOCTYPE html>
 <html lang="en">
@@ -401,7 +421,7 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
             <div class="title">GhostLink {html.escape(LICENSE_INFO['tier'])}</div>
             <div class="subtitle">Licensed to: <strong>{html.escape(LICENSE_INFO['org'])}</strong> (Valid until {exp_str})</div>
         </div>
-        <div class="subtitle">UI Security: <strong>{auth_status}</strong> • Retention: <strong>{RETENTION_DAYS}d</strong></div>
+        <div class="subtitle">ECDSA Signed • UI Auth: <strong>{"ON" if ADMIN_PASSWORD else "OFF"}</strong> • Proxy Auth: <strong>{"ON" if PROXY_TOKEN else "OFF"}</strong></div>
     </div>
     <div class="grid">
         <div class="card"><div class="card-label">Est. Annual Recoverable Waste</div><div class="card-val green">£{total_savings:,.2f}</div></div>
@@ -439,10 +459,7 @@ def run_server(port, handler):
 
 if __name__ == "__main__":
     init_db()
-    print(f"[*] License Verified: {LICENSE_INFO['org']} ({LICENSE_INFO['tier']})")
-    print(f"[*] Security: UI Auth={'ENABLED' if ADMIN_PASSWORD else 'DISABLED'} | SSRF Guard=ON | Retention={RETENTION_DAYS}d")
-    print(f"[*] Proxy listening on :{PROXY_PORT} | Dashboard live on :{DASHBOARD_PORT}")
-
+    print(f"[*] Asymmetric License Verified: {LICENSE_INFO['org']} ({LICENSE_INFO['tier']})")
     threading.Thread(target=background_watcher, daemon=True).start()
     threading.Thread(target=run_server, args=(PROXY_PORT, GhostProxyHandler), daemon=True).start()
     run_server(DASHBOARD_PORT, DashboardUIHandler)
