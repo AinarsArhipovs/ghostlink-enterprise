@@ -20,31 +20,38 @@
         }
 
         * { box-sizing: border-box; margin: 0; padding: 0; }
-        body {
+        html, body {
+            max-width: 100%;
+            overflow-x: hidden;
             font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
             background-color: var(--bg);
             color: var(--text);
             line-height: 1.6;
+            -webkit-text-size-adjust: 100%;
         }
 
-        .container { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
+        .container { max-width: 1120px; margin: 0 auto; padding: 0 20px; }
 
         /* Navbar */
         nav {
             display: flex;
             justify-content: space-between;
             align-items: center;
-            padding: 20px 0;
+            padding: 16px 0;
             border-bottom: 1px solid var(--border);
+            gap: 12px;
         }
-        .logo { font-size: 20px; font-weight: 800; letter-spacing: -0.5px; display: flex; align-items: center; gap: 8px; }
-        .nav-links { display: flex; gap: 24px; align-items: center; }
-        .nav-links a { color: var(--muted); text-decoration: none; font-size: 14px; font-weight: 500; }
-        .nav-links a:hover { color: var(--text); }
+        .logo { font-size: 19px; font-weight: 800; letter-spacing: -0.5px; display: flex; align-items: center; gap: 6px; white-space: nowrap; }
+        .nav-links { display: flex; gap: 22px; align-items: center; }
+        .nav-links a:not(.btn) { color: var(--muted); text-decoration: none; font-size: 14px; font-weight: 500; }
+        .nav-links a:not(.btn):hover { color: var(--text); }
 
         /* Buttons */
         .btn {
-            display: inline-block;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            min-height: 44px;
             padding: 12px 24px;
             border-radius: 8px;
             font-weight: 600;
@@ -53,6 +60,7 @@
             transition: all 0.2s;
             cursor: pointer;
             border: none;
+            text-align: center;
         }
         .btn-primary { background: var(--primary); color: #fff; }
         .btn-primary:hover { background: var(--primary-hover); transform: translateY(-1px); }
@@ -62,7 +70,7 @@
         /* Hero Section */
         .hero {
             text-align: center;
-            padding: 72px 0 48px;
+            padding: 56px 0 40px;
         }
         .pill {
             display: inline-block;
@@ -71,43 +79,43 @@
             border: 1px solid rgba(16, 185, 129, 0.3);
             padding: 6px 14px;
             border-radius: 999px;
-            font-size: 13px;
+            font-size: 12px;
             font-weight: 600;
-            margin-bottom: 24px;
+            margin-bottom: 20px;
         }
         h1 {
-            font-size: clamp(36px, 5vw, 58px);
+            font-size: clamp(30px, 6vw, 58px);
             font-weight: 800;
-            line-height: 1.1;
-            letter-spacing: -1.5px;
+            line-height: 1.12;
+            letter-spacing: -1.2px;
             max-width: 860px;
-            margin: 0 auto 24px;
+            margin: 0 auto 20px;
         }
         .hero p {
-            font-size: 19px;
+            font-size: clamp(16px, 2.5vw, 19px);
             color: var(--muted);
             max-width: 650px;
-            margin: 0 auto 36px;
+            margin: 0 auto 32px;
         }
-        .hero-ctas { display: flex; gap: 16px; justify-content: center; flex-wrap: wrap; }
+        .hero-ctas { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
 
         /* --- INTERACTIVE PRODUCT SLIDESHOW --- */
         .showcase-wrapper {
             max-width: 920px;
-            margin: 56px auto 0;
+            margin: 48px auto 0;
             text-align: left;
         }
         .slide-tabs {
             display: grid;
             grid-template-columns: repeat(4, 1fr);
-            gap: 10px;
-            margin-bottom: 16px;
+            gap: 8px;
+            margin-bottom: 14px;
         }
         .slide-tab {
             background: var(--surface);
             border: 1px solid var(--border);
             color: var(--muted);
-            padding: 12px 14px;
+            padding: 10px 12px;
             border-radius: 10px;
             cursor: pointer;
             text-align: left;
@@ -120,8 +128,8 @@
             border-color: var(--primary);
             color: var(--text);
         }
-        .slide-tab-num { font-size: 11px; font-weight: 700; text-transform: uppercase; color: var(--primary); display: block; margin-bottom: 2px; }
-        .slide-tab-title { font-size: 13px; font-weight: 600; }
+        .slide-tab-num { font-size: 10px; font-weight: 700; text-transform: uppercase; color: var(--primary); display: block; margin-bottom: 2px; }
+        .slide-tab-title { font-size: 13px; font-weight: 600; line-height: 1.3; }
 
         .slideshow-frame {
             background: #05080f;
@@ -132,67 +140,71 @@
         }
         .window-bar {
             background: #111827;
-            padding: 12px 18px;
+            padding: 12px 16px;
             display: flex;
             justify-content: space-between;
             align-items: center;
             border-bottom: 1px solid #1f2937;
+            gap: 10px;
         }
-        .dots { display: flex; gap: 8px; }
-        .dot { width: 12px; height: 12px; border-radius: 50%; }
+        .dots { display: flex; gap: 6px; flex-shrink: 0; }
+        .dot { width: 10px; height: 10px; border-radius: 50%; }
         .dot.r { background: #ef4444; } .dot.y { background: #f59e0b; } .dot.g { background: #10b981; }
-        .window-title { font-size: 12px; color: var(--muted); font-family: monospace; }
+        .window-title { font-size: 11px; color: var(--muted); font-family: monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-        .slide { display: none; padding: 28px; min-height: 340px; animation: fadeIn 0.3s ease; }
+        .slide { display: none; padding: 24px; min-height: 320px; animation: fadeIn 0.3s ease; }
         .slide.active { display: block; }
         @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
 
         .slide-caption {
             background: #0d1320;
             border-top: 1px solid #1f2937;
-            padding: 16px 24px;
+            padding: 14px 20px;
             display: flex;
             justify-content: space-between;
             align-items: center;
-            gap: 16px;
+            gap: 14px;
             flex-wrap: wrap;
         }
-        .slide-caption p { font-size: 14px; color: #d1d5db; margin: 0; }
+        .slide-caption p { font-size: 13.5px; color: #d1d5db; margin: 0; flex: 1; min-width: 220px; }
         .slide-controls { display: flex; gap: 8px; }
         .ctrl-btn {
             background: #1f2937;
             color: var(--text);
             border: 1px solid #374151;
-            padding: 6px 14px;
+            padding: 8px 14px;
             border-radius: 6px;
             font-size: 13px;
             font-weight: 600;
             cursor: pointer;
+            min-height: 38px;
         }
         .ctrl-btn:hover { background: #374151; }
 
         /* Slide 1: Terminal */
-        .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 13.5px; line-height: 1.7; }
+        .mono-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+        .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 13px; line-height: 1.7; white-space: pre; }
         .cmd { color: #60a5fa; }
         .ok { color: #34d399; }
         .dim { color: #6b7280; }
 
         /* Slide 2: Architecture Flow */
-        .flow-grid { display: grid; grid-template-columns: 1fr auto 1.2fr auto 1fr; gap: 12px; align-items: center; margin-top: 16px; }
-        .flow-box { background: #111827; border: 1px solid #374151; border-radius: 10px; padding: 16px; text-align: center; }
+        .flow-grid { display: grid; grid-template-columns: 1fr auto 1.2fr auto 1fr; gap: 12px; align-items: center; margin-top: 8px; }
+        .flow-box { background: #111827; border: 1px solid #374151; border-radius: 10px; padding: 14px; text-align: center; }
         .flow-box.highlight { border-color: var(--primary); background: #131c31; }
         .flow-arrow { color: var(--primary); font-weight: 800; font-size: 20px; text-align: center; }
         .flow-tag { font-size: 11px; padding: 3px 8px; border-radius: 99px; font-weight: 700; display: inline-block; margin-top: 8px; }
 
         /* Slide 3: Mini Dashboard UI */
-        .mini-kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 16px; }
-        .mini-kpi { background: #111827; border: 1px solid #1f2937; border-radius: 8px; padding: 14px; }
-        .mini-kpi span { font-size: 11px; color: var(--muted); text-transform: uppercase; }
-        .mini-kpi strong { display: block; font-size: 22px; margin-top: 4px; }
-        .mini-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+        .mini-kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 16px; }
+        .mini-kpi { background: #111827; border: 1px solid #1f2937; border-radius: 8px; padding: 12px; }
+        .mini-kpi span { font-size: 10.5px; color: var(--muted); text-transform: uppercase; display: block; }
+        .mini-kpi strong { display: block; font-size: 20px; margin-top: 4px; }
+        .table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+        .mini-table { width: 100%; min-width: 540px; border-collapse: collapse; font-size: 13px; }
         .mini-table th, .mini-table td { padding: 10px 12px; border-bottom: 1px solid #1f2937; text-align: left; }
-        .mini-table th { color: var(--muted); font-size: 12px; }
-        .pill-badge { padding: 3px 8px; border-radius: 99px; font-size: 11px; font-weight: 700; }
+        .mini-table th { color: var(--muted); font-size: 11.5px; }
+        .pill-badge { padding: 3px 8px; border-radius: 99px; font-size: 11px; font-weight: 700; white-space: nowrap; }
         .b-danger { background: rgba(239, 68, 68, 0.15); color: #f87171; }
         .b-warn { background: rgba(245, 158, 11, 0.15); color: #fbbf24; }
         .b-ok { background: rgba(16, 185, 129, 0.15); color: #34d399; }
@@ -202,64 +214,76 @@
             background: #1a1d21;
             border: 1px solid #2c2d30;
             border-radius: 10px;
-            padding: 20px;
+            padding: 16px;
             max-width: 620px;
-            margin: 8px auto;
+            margin: 4px auto;
         }
         .slack-header { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; }
-        .slack-avatar { width: 36px; height: 36px; background: var(--primary); border-radius: 6px; display: flex; align-items: center; justify-content: center; font-weight: 800; }
+        .slack-avatar { width: 36px; height: 36px; flex-shrink: 0; background: var(--primary); border-radius: 6px; display: flex; align-items: center; justify-content: center; font-weight: 800; }
         .slack-app-badge { background: #2c2d30; color: #d1d2d3; font-size: 10px; padding: 2px 5px; border-radius: 3px; font-weight: 700; }
-        .slack-attachment { border-left: 4px solid var(--danger); padding-left: 14px; }
-        .slack-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 10px; font-size: 13px; }
+        .slack-attachment { border-left: 4px solid var(--danger); padding-left: 12px; }
+        .slack-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; font-size: 13px; }
+        .slack-code { background: #2c2d30; padding: 3px 6px; border-radius: 4px; color: #f87171; font-size: 12px; word-break: break-all; display: inline-block; margin-top: 2px; }
 
         /* Value Props Grid */
-        .section { padding: 80px 0; border-top: 1px solid var(--border); }
-        .section-header { text-align: center; max-width: 650px; margin: 0 auto 56px; }
-        .section-header h2 { font-size: 34px; font-weight: 800; letter-spacing: -0.8px; margin-bottom: 12px; }
-        .section-header p { color: var(--muted); font-size: 17px; }
+        .section { padding: 64px 0; border-top: 1px solid var(--border); }
+        .section-header { text-align: center; max-width: 650px; margin: 0 auto 44px; }
+        .section-header h2 { font-size: clamp(26px, 4vw, 34px); font-weight: 800; letter-spacing: -0.8px; margin-bottom: 12px; line-height: 1.2; }
+        .section-header p { color: var(--muted); font-size: 16px; }
 
-        .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 24px; }
-        .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 28px; }
-        .card h3 { font-size: 19px; margin-bottom: 10px; }
-        .card p { color: var(--muted); font-size: 15px; }
+        .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 20px; }
+        .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 24px; }
+        .card h3 { font-size: 18px; margin-bottom: 8px; }
+        .card p { color: var(--muted); font-size: 14.5px; }
 
         /* ROI Calculator */
         .calc-box {
             background: var(--surface);
             border: 1px solid #374151;
             border-radius: 16px;
-            padding: 40px;
+            padding: 32px;
             display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-            gap: 40px;
+            grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+            gap: 32px;
             align-items: center;
         }
         .slider-group { margin-bottom: 24px; }
-        .slider-label { display: flex; justify-content: space-between; font-weight: 600; margin-bottom: 8px; }
-        input[type="range"] { width: 100%; accent-color: var(--primary); cursor: pointer; }
-        .roi-result { background: #090d16; border: 1px solid #1f2937; border-radius: 12px; padding: 32px; text-align: center; }
-        .roi-number { font-size: 48px; font-weight: 800; color: var(--accent); margin: 8px 0; }
+        .slider-label { display: flex; justify-content: space-between; font-weight: 600; font-size: 14.5px; margin-bottom: 10px; gap: 8px; }
+        input[type="range"] { width: 100%; height: 8px; accent-color: var(--primary); cursor: pointer; }
+        .roi-result { background: #090d16; border: 1px solid #1f2937; border-radius: 12px; padding: 28px 20px; text-align: center; }
+        .roi-number { font-size: clamp(36px, 6vw, 48px); font-weight: 800; color: var(--accent); margin: 8px 0; }
 
         /* Pricing */
-        .pricing-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 28px; max-width: 820px; margin: 0 auto; }
-        .price-card { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 36px; position: relative; }
+        .pricing-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 24px; max-width: 820px; margin: 0 auto; }
+        .price-card { background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 32px 24px; position: relative; }
         .price-card.featured { border: 2px solid var(--primary); }
         .badge-popular {
-            position: absolute; top: -12px; right: 24px; background: var(--primary); color: #fff;
-            font-size: 12px; font-weight: 700; padding: 4px 12px; border-radius: 999px;
+            position: absolute; top: -12px; right: 20px; background: var(--primary); color: #fff;
+            font-size: 11px; font-weight: 700; padding: 4px 12px; border-radius: 999px;
         }
-        .price { font-size: 42px; font-weight: 800; margin: 16px 0; }
-        .price span { font-size: 16px; color: var(--muted); font-weight: 400; }
-        .features { list-style: none; margin: 24px 0 32px; }
-        .features li { margin-bottom: 12px; font-size: 15px; color: #d1d5db; display: flex; align-items: center; gap: 10px; }
-        .features li::before { content: "✓"; color: var(--accent); font-weight: bold; }
+        .price { font-size: 38px; font-weight: 800; margin: 14px 0; }
+        .price span { font-size: 15px; color: var(--muted); font-weight: 400; }
+        .features { list-style: none; margin: 20px 0 28px; }
+        .features li { margin-bottom: 12px; font-size: 14.5px; color: #d1d5db; display: flex; align-items: flex-start; gap: 10px; }
+        .features li::before { content: "✓"; color: var(--accent); font-weight: bold; flex-shrink: 0; }
 
-        footer { border-top: 1px solid var(--border); padding: 40px 0; text-align: center; color: var(--muted); font-size: 14px; }
+        footer { border-top: 1px solid var(--border); padding: 36px 0; text-align: center; color: var(--muted); font-size: 13.5px; }
 
+        /* --- MOBILE BREAKPOINTS --- */
         @media (max-width: 768px) {
+            .nav-links a:not(.btn) { display: none; }
+            .hero { padding: 40px 0 32px; }
+            .hero-ctas { flex-direction: column; }
+            .hero-ctas .btn { width: 100%; }
             .slide-tabs { grid-template-columns: 1fr 1fr; }
+            .slide { padding: 18px; min-height: auto; }
             .flow-grid { grid-template-columns: 1fr; }
-            .flow-arrow { transform: rotate(90deg); }
+            .flow-arrow { transform: rotate(90deg); margin: -4px 0; }
+            .mini-kpis { grid-template-columns: 1fr; }
+            .slack-fields { grid-template-columns: 1fr; }
+            .calc-box { padding: 22px 18px; gap: 24px; }
+            .slide-controls { width: 100%; justify-content: space-between; }
+            .ctrl-btn { flex: 1; }
         }
     </style>
 </head>
@@ -267,19 +291,19 @@
 
 <div class="container">
     <nav>
-        <div class="logo">👻 GhostLink <span style="color:var(--primary);font-size:12px;font-weight:700;">ENTERPRISE</span></div>
+        <div class="logo">👻 GhostLink <span style="color:var(--primary);font-size:11px;font-weight:700;">ENTERPRISE</span></div>
         <div class="nav-links">
             <a href="#showcase">Live Tour</a>
             <a href="#how-it-works">How It Works</a>
             <a href="#calculator">ROI Calculator</a>
             <a href="#pricing">Pricing</a>
-            <a href="#pricing" class="btn btn-primary" style="padding: 8px 16px; font-size: 14px;">Get License Key</a>
+            <a href="#pricing" class="btn btn-primary" style="padding: 8px 14px; font-size: 13.5px; min-height: 38px;">Get License</a>
         </div>
     </nav>
 
     <!-- HERO -->
     <section class="hero">
-        <div class="pill">Zero-Code Instrumentation • Air-Gapped Ready • 10-Second Helm Install</div>
+        <div class="pill">Zero-Code • Air-Gapped Ready • 10-Sec Helm Install</div>
         <h1>Stop Paying Cloud Bills for Zombie APIs &amp; Forgotten Cron Jobs</h1>
         <p>GhostLink sits silently inside your Kubernetes cluster or VPC, detects dead endpoints and repetitive polling loops in real time, and alerts your FinOps team in Slack.</p>
         <div class="hero-ctas">
@@ -292,11 +316,11 @@
             <div class="slide-tabs">
                 <button class="slide-tab active" onclick="goToSlide(0)">
                     <span class="slide-tab-num">Step 01</span>
-                    <span class="slide-tab-title">10-Second Helm Deploy</span>
+                    <span class="slide-tab-title">10-Sec Helm Deploy</span>
                 </button>
                 <button class="slide-tab" onclick="goToSlide(1)">
                     <span class="slide-tab-num">Step 02</span>
-                    <span class="slide-tab-title">Silent Traffic Inspection</span>
+                    <span class="slide-tab-title">Silent Inspection</span>
                 </button>
                 <button class="slide-tab" onclick="goToSlide(2)">
                     <span class="slide-tab-num">Step 03</span>
@@ -316,16 +340,16 @@
 
                 <!-- SLIDE 1: DEPLOYMENT -->
                 <div class="slide active" data-title="bash — prod-k8s-cluster" data-caption="Install GhostLink into Kubernetes or Docker in 10 seconds. No SDKs, code edits, or microservice restarts needed.">
-                    <div class="mono">
-                        <div class="dim"># 1. Install GhostLink via Helm with your offline license key</div>
-                        <div><span class="cmd">$</span> helm install ghostlink oci://ghcr.io/ghostlink/charts/ghostlink \</div>
-                        <div style="padding-left:18px;">--set license.key="GL-eyJvcmciOiJBY21lIExpbWl0ZWQifQ..." \</div>
-                        <div style="padding-left:18px;">--set slack.webhookUrl="https://slack.com"</div>
-                        <br>
-                        <div class="ok">[✓] Release "ghostlink" has been deployed to namespace "finops".</div>
-                        <div class="ok">[✓] License Verified: Acme FinTech Ltd (ENTERPRISE — Valid 365 days)</div>
-                        <div class="ok">[✓] Transparent Egress Proxy listening on :8888</div>
-                        <div class="ok">[✓] Executive Web Dashboard active on :8889</div>
+                    <div class="mono-scroll">
+                        <div class="mono"><span class="dim"># 1. Install GhostLink via Helm with your offline license key</span>
+<span class="cmd">$</span> helm install ghostlink oci://ghcr.io/ainarsarhipovs/charts/ghostlink \
+  --set license.key="GL-eyJvcmciOiJBY21lIExpbWl0ZWQifQ..." \
+  --set slack.webhookUrl="https://slack.com"
+
+<span class="ok">[✓] Release "ghostlink" has been deployed to namespace "finops".</span>
+<span class="ok">[✓] License Verified: Acme FinTech Ltd (ENTERPRISE — Valid 365 days)</span>
+<span class="ok">[✓] Transparent Egress Proxy listening on :8888</span>
+<span class="ok">[✓] Executive Web Dashboard active on :8889</span></div>
                     </div>
                 </div>
 
@@ -351,7 +375,7 @@
                             <p style="font-size:12px;color:var(--muted);margin-top:4px;">Flags dead 404s, unencrypted HTTP, &amp; stale loops</p>
                         </div>
                     </div>
-                    <div style="margin-top:24px;background:#111827;border:1px solid #1f2937;border-radius:8px;padding:14px;font-size:13px;color:#d1d5db;">
+                    <div style="margin-top:20px;background:#111827;border:1px solid #1f2937;border-radius:8px;padding:14px;font-size:13px;color:#d1d5db;">
                         <strong>Detection Example:</strong> Service <code>order-worker-v1</code> called <code>https://legacy-crm.io</code> <strong>14,400 times today</strong> receiving the exact same <code>{"status":"ok"}</code> payload hash every time.
                     </div>
                 </div>
@@ -363,37 +387,39 @@
                         <div class="mini-kpi"><span>Zombie Endpoints Flagged</span><strong style="color:var(--primary);">4</strong></div>
                         <div class="mini-kpi"><span>Unencrypted Security Risks</span><strong style="color:var(--danger);">1</strong></div>
                     </div>
-                    <table class="mini-table">
-                        <thead>
-                            <tr><th>Destination Endpoint</th><th>Calls/Day</th><th>Est. Annual Waste</th><th>Automated Diagnosis</th></tr>
-                        </thead>
-                        <tbody>
-                            <tr>
-                                <td class="mono" style="font-size:12px;color:#93c5fd;">https://billing-v1.internal</td>
-                                <td>18,200</td>
-                                <td style="color:var(--accent);font-weight:700;">£24,100/yr</td>
-                                <td><span class="pill-badge b-danger">DEAD ZOMBIE (100% 404)</span></td>
-                            </tr>
-                            <tr>
-                                <td class="mono" style="font-size:12px;color:#93c5fd;">https://vendor-sync.com</td>
-                                <td>14,400</td>
-                                <td style="color:var(--accent);font-weight:700;">£18,750/yr</td>
-                                <td><span class="pill-badge b-warn">STALE ZOMBIE (Identical Loop)</span></td>
-                            </tr>
-                            <tr>
-                                <td class="mono" style="font-size:12px;color:#93c5fd;">http://partner-feed.io</td>
-                                <td>640</td>
-                                <td>—</td>
-                                <td><span class="pill-badge b-danger">SECURITY RISK (Plain HTTP)</span></td>
-                            </tr>
-                            <tr>
-                                <td class="mono" style="font-size:12px;color:#93c5fd;">https://stripe.com</td>
-                                <td>9,120</td>
-                                <td>—</td>
-                                <td><span class="pill-badge b-ok">HEALTHY</span></td>
-                            </tr>
-                        </tbody>
-                    </table>
+                    <div class="table-scroll">
+                        <table class="mini-table">
+                            <thead>
+                                <tr><th>Destination Endpoint</th><th>Calls/Day</th><th>Est. Annual Waste</th><th>Automated Diagnosis</th></tr>
+                            </thead>
+                            <tbody>
+                                <tr>
+                                    <td style="font-family:monospace;font-size:12px;color:#93c5fd;">https://billing-v1.internal</td>
+                                    <td>18,200</td>
+                                    <td style="color:var(--accent);font-weight:700;">£24,100/yr</td>
+                                    <td><span class="pill-badge b-danger">DEAD ZOMBIE (100% 404)</span></td>
+                                </tr>
+                                <tr>
+                                    <td style="font-family:monospace;font-size:12px;color:#93c5fd;">https://vendor-sync.com</td>
+                                    <td>14,400</td>
+                                    <td style="color:var(--accent);font-weight:700;">£18,750/yr</td>
+                                    <td><span class="pill-badge b-warn">STALE ZOMBIE (Identical Loop)</span></td>
+                                </tr>
+                                <tr>
+                                    <td style="font-family:monospace;font-size:12px;color:#93c5fd;">http://partner-feed.io</td>
+                                    <td>640</td>
+                                    <td>—</td>
+                                    <td><span class="pill-badge b-danger">SECURITY RISK (Plain HTTP)</span></td>
+                                </tr>
+                                <tr>
+                                    <td style="font-family:monospace;font-size:12px;color:#93c5fd;">https://stripe.com</td>
+                                    <td>9,120</td>
+                                    <td>—</td>
+                                    <td><span class="pill-badge b-ok">HEALTHY</span></td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
                 </div>
 
                 <!-- SLIDE 4: SLACK ALERT -->
@@ -402,17 +428,17 @@
                         <div class="slack-header">
                             <div class="slack-avatar">👻</div>
                             <div>
-                                <div style="font-weight:700;font-size:15px;">GhostLink FinOps <span class="slack-app-badge">APP</span> <span style="font-size:12px;color:#9ca3af;font-weight:400;margin-left:6px;">Today at 09:41 AM</span></div>
+                                <div style="font-weight:700;font-size:14.5px;">GhostLink FinOps <span class="slack-app-badge">APP</span> <span style="font-size:11.5px;color:#9ca3af;font-weight:400;margin-left:4px;">09:41 AM</span></div>
                                 <div style="font-size:12px;color:#9ca3af;">Posted in #finops-alerts</div>
                             </div>
                         </div>
                         <div class="slack-attachment">
-                            <div style="font-weight:700;font-size:15px;margin-bottom:6px;">👻 GhostLink FinOps &amp; Security Alert</div>
+                            <div style="font-weight:700;font-size:14.5px;margin-bottom:6px;">👻 GhostLink FinOps &amp; Security Alert</div>
                             <div class="slack-fields">
                                 <div><strong style="color:#9ca3af;">Organization:</strong><br>Acme FinTech Ltd</div>
                                 <div><strong style="color:#9ca3af;">Est. Annual Waste:</strong><br><span style="color:#34d399;font-weight:700;">£24,100.00 / yr</span></div>
-                                <div style="grid-column: span 2;"><strong style="color:#9ca3af;">Endpoint:</strong><br><code style="background:#2c2d30;padding:2px 6px;border-radius:4px;color:#f87171;">https://billing-v1.internal</code></div>
-                                <div style="grid-column: span 2;"><strong style="color:#9ca3af;">Diagnosis:</strong><br>DEAD ZOMBIE (100% Failing — 18,200 consecutive HTTP 404 responses)</div>
+                                <div style="grid-column: 1 / -1;"><strong style="color:#9ca3af;">Endpoint:</strong><br><code class="slack-code">https://billing-v1.internal</code></div>
+                                <div style="grid-column: 1 / -1;"><strong style="color:#9ca3af;">Diagnosis:</strong><br>DEAD ZOMBIE (100% Failing — 18,200 consecutive HTTP 404 responses)</div>
                             </div>
                         </div>
                     </div>
@@ -476,7 +502,7 @@
                 <p style="font-size: 13px; color: var(--muted);">*Based on blended AWS/GCP NAT Gateway egress, compute overhead, and metered third-party API call fees (£0.45 per 1k calls).</p>
             </div>
             <div class="roi-result">
-                <div style="font-size: 14px; text-transform: uppercase; letter-spacing: 1px; color: var(--muted);">Projected Annual Savings</div>
+                <div style="font-size: 13px; text-transform: uppercase; letter-spacing: 1px; color: var(--muted);">Projected Annual Savings</div>
                 <div class="roi-number" id="savings-output">£40,500</div>
                 <div style="font-size: 14px; color: #d1d5db; margin-bottom: 20px;">Payback period: <strong>Less than 3 weeks</strong></div>
                 <a href="#pricing" class="btn btn-primary" style="width: 100%;">Reclaim This Budget Now</a>
@@ -501,7 +527,7 @@
                     <li>Slack FinOps &amp; Security Alerts</li>
                     <li>100% Air-Gapped Offline License Key</li>
                 </ul>
-                <a href="https://buy.stripe.com/8x2bIT8nN1GuetYdk0bo400" class="btn btn-outline" style="width: 100%; text-align: center;">Buy Growth License</a>
+                <a href="https://buy.stripe.com/8x2bIT8nN1GuetYdk0bo400" class="btn btn-outline" style="width: 100%;">Buy Growth License</a>
             </div>
 
             <div class="price-card featured">
@@ -515,7 +541,7 @@
                     <li>Unencrypted HTTP Leak Compliance Auditing</li>
                     <li>Priority Slack &amp; Engineering Onboarding</li>
                 </ul>
-                <a href="https://buy.stripe.com/aFadR17jJgBoadI5Rybo401" class="btn btn-primary" style="width: 100%; text-align: center;">Buy Enterprise License →</a>
+                <a href="https://buy.stripe.com/aFadR17jJgBoadI5Rybo401" class="btn btn-primary" style="width: 100%;">Buy Enterprise License →</a>
             </div>
         </div>
     </section>
