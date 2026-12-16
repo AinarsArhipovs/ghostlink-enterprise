@@ -40,7 +40,6 @@ TRANSPARENT_HTTP_PORT = int(os.environ.get("GHOSTLINK_TRANSPARENT_HTTP_PORT", 88
 TRANSPARENT_TLS_PORT = int(os.environ.get("GHOSTLINK_TRANSPARENT_TLS_PORT", 8891))
 LICENSE_KEY = os.environ.get("GHOSTLINK_LICENSE_KEY", "")
 
-# Linux kernel socket option for retrieving original destination IP/port after iptables REDIRECT
 SO_ORIGINAL_DST = 80
 
 # AES-256-GCM Database Encryption at Rest
@@ -96,6 +95,7 @@ MONTHLY_MULTIPLIER = 720
 _AUTH_FAILURES = {}
 _AUTH_LOCK = threading.Lock()
 _DNS_CACHE = {}
+_TLS_TUNNEL_SEMAPHORE = threading.BoundedSemaphore(64)
 
 _DB_CONN = None
 _DB_LOCK = threading.Lock()
@@ -379,7 +379,6 @@ def log_request(endpoint, method, caller, status_code, body_bytes):
     )
 
 def get_original_destination(sock: socket.socket):
-    """Extracts the pre-NAT destination IP & port on Linux iptables REDIRECT sockets."""
     try:
         dst = sock.getsockopt(socket.SOL_IP, SO_ORIGINAL_DST, 16)
         port, ip_raw = struct.unpack("!2xH4s8x", dst)
@@ -388,7 +387,6 @@ def get_original_destination(sock: socket.socket):
         return None, None
 
 def extract_tls_sni(client_hello: bytes) -> str:
-    """Parses the unencrypted TLS ClientHello SNI extension to identify HTTPS hostnames cleanly."""
     try:
         if len(client_hello) < 43 or client_hello[0] != 0x16 or client_hello[5] != 0x01:
             return ""
@@ -413,7 +411,7 @@ def extract_tls_sni(client_hello: bytes) -> str:
     return ""
 
 def handle_transparent_tls_client(client_sock: socket.socket, client_addr: tuple):
-    """Handles transparent iptables-redirected HTTPS (port 443) connections via SNI inspection."""
+    """Hardened transparent TLS handler with dual IP/SNI SSRF checks and semaphore release."""
     client_sock.settimeout(15)
     client_ip = client_addr[0]
     caller = resolve_caller_identity(client_ip, "Transparent-Sidecar")
@@ -422,30 +420,28 @@ def handle_transparent_tls_client(client_sock: socket.socket, client_addr: tuple
         orig_ip, orig_port = get_original_destination(client_sock)
         first_chunk = client_sock.recv(4096)
         if not first_chunk:
-            client_sock.close()
             return
 
         sni_host = extract_tls_sni(first_chunk)
-        target_host = sni_host or orig_ip
+        display_host = sni_host or orig_ip
+        connect_target = orig_ip if (orig_ip and orig_ip != "127.0.0.1") else sni_host
         target_port = orig_port or 443
 
-        if not target_host or target_host in ("127.0.0.1", "0.0.0.0"):
-            client_sock.close()
+        if not display_host or not connect_target or connect_target in ("127.0.0.1", "0.0.0.0"):
             return
 
-        target_label = f"https://{target_host}:{target_port}"
+        target_label = f"https://{display_host}:{target_port}"
 
         if is_quarantined(target_label):
             log_request(target_label, "TRANSPARENT_TLS", caller, 200, b"QUARANTINED")
-            client_sock.close()
             return
 
-        if is_blocked_destination(target_host):
-            security_audit_log("SSRF_BLOCKED", f"Blocked transparent TLS to {target_label}", client_ip)
-            client_sock.close()
+        # Dual SSRF check on both kernel destination IP and TLS SNI hostname
+        if is_blocked_destination(connect_target) or (sni_host and is_blocked_destination(sni_host)):
+            security_audit_log("SSRF_BLOCKED", f"Blocked transparent TLS to {target_label} ({connect_target})", client_ip)
             return
 
-        remote_sock = socket.create_connection((target_host, target_port), timeout=10)
+        remote_sock = socket.create_connection((connect_target, target_port), timeout=10)
         remote_sock.sendall(first_chunk)
 
         total_bytes = len(first_chunk)
@@ -477,15 +473,20 @@ def handle_transparent_tls_client(client_sock: socket.socket, client_addr: tuple
                 remote_sock.close()
             except Exception:
                 pass
+        _TLS_TUNNEL_SEMAPHORE.release()
 
 def start_transparent_tls_listener():
+    """Binds strictly to 127.0.0.1 with bounded concurrency semaphore (max 64 tunnels)."""
     srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    srv.bind(("0.0.0.0", TRANSPARENT_TLS_PORT))
+    srv.bind(("127.0.0.1", TRANSPARENT_TLS_PORT))
     srv.listen(64)
     while True:
         try:
             c_sock, c_addr = srv.accept()
+            if not _TLS_TUNNEL_SEMAPHORE.acquire(blocking=False):
+                c_sock.close()
+                continue
             threading.Thread(target=handle_transparent_tls_client, args=(c_sock, c_addr), daemon=True).start()
         except Exception:
             pass
@@ -494,8 +495,7 @@ class GhostProxyHandler(BaseHTTPRequestHandler):
     timeout = 15
 
     def _check_proxy_auth(self) -> bool:
-        # Transparent iptables-redirected connections on TRANSPARENT_HTTP_PORT bypass Proxy-Auth
-        if self.server.server_address[1] == TRANSPARENT_HTTP_PORT:
+        if self.server.server_address[1] == TRANSPARENT_HTTP_PORT and self.client_address[0] == "127.0.0.1":
             return True
         if not PROXY_TOKEN:
             return True
@@ -587,7 +587,6 @@ class GhostProxyHandler(BaseHTTPRequestHandler):
         if not self._check_proxy_auth():
             return
 
-        # Reconstruct full URL if request arrived via transparent iptables REDIRECT (relative path + Host header)
         if self.path.startswith("/"):
             host_hdr = self.headers.get("Host", "")
             if not host_hdr:
@@ -977,7 +976,7 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
     <div class="header">
         <div>
             <div class="title">GhostLink {html.escape(LICENSE_INFO['tier'])}</div>
-            <div class="subtitle">Licensed to: <strong>{html.escape(LICENSE_INFO['org'])}</strong> (Valid until {exp_str}) • Sidecar Ports: <strong>8890/8891</strong> • {enterprise_badge}</div>
+            <div class="subtitle">Licensed to: <strong>{html.escape(LICENSE_INFO['org'])}</strong> (Valid until {exp_str}) • Sidecar: <strong>127.0.0.1:8890/8891</strong> • {enterprise_badge}</div>
         </div>
         <div class="export-bar">
             {metrics_btn}
@@ -1024,8 +1023,8 @@ def background_watcher():
             pass
         time.sleep(5)
 
-def run_server(port, handler, use_tls: bool = False):
-    httpd = HardenedHTTPServer(("0.0.0.0", port), handler)
+def run_server(port, handler, bind_addr: str = "0.0.0.0", use_tls: bool = False):
+    httpd = HardenedHTTPServer((bind_addr, port), handler)
     if use_tls:
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         ctx.minimum_version = ssl.TLSVersion.TLSv1_2
@@ -1037,11 +1036,11 @@ if __name__ == "__main__":
     init_db()
     print(f"[*] Asymmetric License Verified: {LICENSE_INFO['org']} ({LICENSE_INFO['tier']})")
     print(f"[*] Storage Encryption Active: {DB_KEY_MODE} ({DB_FILE})")
-    print(f"[*] Listeners: Proxy=:8888 | UI=:8889 | Transparent HTTP=:8890 | Transparent TLS=:8891")
+    print(f"[*] Listeners: Proxy=0.0.0.0:8888 | UI=0.0.0.0:8889 | Sidecar=127.0.0.1:8890/8891")
     if AUTO_GENERATED_PWD:
         print(f"[!] GHOSTLINK_ADMIN_PASSWORD not set. Generated one-time admin password: {ADMIN_PASSWORD}")
     threading.Thread(target=background_watcher, daemon=True).start()
-    threading.Thread(target=run_server, args=(PROXY_PORT, GhostProxyHandler, False), daemon=True).start()
-    threading.Thread(target=run_server, args=(TRANSPARENT_HTTP_PORT, GhostProxyHandler, False), daemon=True).start()
+    threading.Thread(target=run_server, args=(PROXY_PORT, GhostProxyHandler, "0.0.0.0", False), daemon=True).start()
+    threading.Thread(target=run_server, args=(TRANSPARENT_HTTP_PORT, GhostProxyHandler, "127.0.0.1", False), daemon=True).start()
     threading.Thread(target=start_transparent_tls_listener, daemon=True).start()
-    run_server(DASHBOARD_PORT, DashboardUIHandler, use_tls=TLS_ENABLED)
+    run_server(DASHBOARD_PORT, DashboardUIHandler, bind_addr="0.0.0.0", use_tls=TLS_ENABLED)
