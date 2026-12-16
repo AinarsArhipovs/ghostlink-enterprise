@@ -12,10 +12,23 @@ spec:
       labels:
         app: {{ .Release.Name }}
     spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
       containers:
         - name: ghostlink
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities:
+              drop:
+                - ALL
           ports:
             - name: proxy
               containerPort: {{ .Values.service.proxyPort }}
@@ -46,6 +59,10 @@ spec:
           volumeMounts:
             - name: audit-data
               mountPath: /data
+            - name: tmp-dir
+              mountPath: /tmp
       volumes:
         - name: audit-data
+          emptyDir: {}
+        - name: tmp-dir
           emptyDir: {}

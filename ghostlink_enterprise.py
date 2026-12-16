@@ -5,6 +5,7 @@ import html
 import ipaddress
 import json
 import os
+import secrets
 import select
 import socket
 import sqlite3
@@ -32,15 +33,55 @@ DASHBOARD_PORT = int(os.environ.get("GHOSTLINK_DASHBOARD_PORT", 8889))
 SLACK_WEBHOOK_URL = os.environ.get("GHOSTLINK_SLACK_WEBHOOK", "")
 LICENSE_KEY = os.environ.get("GHOSTLINK_LICENSE_KEY", "")
 
-# Security Hardening Controls
+# Defense-in-Depth Security Controls
 ADMIN_USER = os.environ.get("GHOSTLINK_ADMIN_USER", "admin")
-ADMIN_PASSWORD = os.environ.get("GHOSTLINK_ADMIN_PASSWORD", "")
+_RAW_ADMIN_PASSWORD = os.environ.get("GHOSTLINK_ADMIN_PASSWORD", "")
+if not _RAW_ADMIN_PASSWORD:
+    ADMIN_PASSWORD = secrets.token_urlsafe(18)
+    AUTO_GENERATED_PWD = True
+else:
+    ADMIN_PASSWORD = _RAW_ADMIN_PASSWORD
+    AUTO_GENERATED_PWD = False
+
 PROXY_TOKEN = os.environ.get("GHOSTLINK_PROXY_TOKEN", "")
 ALLOW_PRIVATE_TARGETS = os.environ.get("GHOSTLINK_ALLOW_PRIVATE", "false").lower() == "true"
 RETENTION_DAYS = int(os.environ.get("GHOSTLINK_RETENTION_DAYS", 7))
 
+MAX_BODY_BYTES = 10 * 1024 * 1024  # 10 MB memory exhaustion guard
+MAX_URL_LENGTH = 2048
+MAX_AUTH_FAILURES = 5
+LOCKOUT_SECONDS = 300  # 5-minute IP lockout on brute-force attempts
+
 COST_PER_1K_CALLS = 0.45
 MONTHLY_MULTIPLIER = 720
+
+# Thread-safe brute-force tracker: {ip: [failure_count, lockout_until_ts]}
+_AUTH_FAILURES = {}
+_AUTH_LOCK = threading.Lock()
+
+def is_ip_locked_out(client_ip: str) -> bool:
+    now = time.time()
+    with _AUTH_LOCK:
+        record = _AUTH_FAILURES.get(client_ip)
+        if not record:
+            return False
+        if record[1] > now:
+            return True
+        if record[1] != 0 and record[1] <= now:
+            del _AUTH_FAILURES[client_ip]
+        return False
+
+def record_auth_failure(client_ip: str):
+    now = time.time()
+    with _AUTH_LOCK:
+        count, _ = _AUTH_FAILURES.get(client_ip, [0, 0.0])
+        count += 1
+        lock_until = (now + LOCKOUT_SECONDS) if count >= MAX_AUTH_FAILURES else 0.0
+        _AUTH_FAILURES[client_ip] = [count, lock_until]
+
+def clear_auth_failures(client_ip: str):
+    with _AUTH_LOCK:
+        _AUTH_FAILURES.pop(client_ip, None)
 
 def validate_license(key: str) -> dict:
     """Verifies asymmetric ECDSA P-256 signature and expiration date offline."""
@@ -175,21 +216,33 @@ def log_request(endpoint, method, status_code, body_bytes):
     conn.close()
 
 class GhostProxyHandler(BaseHTTPRequestHandler):
-    timeout = 15  # Prevents Slowloris idle connection exhaustion
+    timeout = 15
 
-    def _is_proxy_authorized(self) -> bool:
-        """Prevents open-proxy abuse when GHOSTLINK_PROXY_TOKEN is configured."""
+    def _check_proxy_auth(self) -> bool:
+        """Enforces Proxy-Authorization with brute-force IP lockout when PROXY_TOKEN is set."""
         if not PROXY_TOKEN:
             return True
+        client_ip = self.client_address[0]
+        if is_ip_locked_out(client_ip):
+            self.send_error(429, "Too Many Failed Auth Attempts: IP Temporarily Locked.")
+            return False
+
         auth = self.headers.get("Proxy-Authorization", "")
-        if not auth.startswith("Basic "):
-            return False
-        try:
-            decoded = base64.b64decode(auth[6:]).decode("utf-8")
-            _, _, token = decoded.partition(":")
-            return hmac.compare_digest(token, PROXY_TOKEN)
-        except Exception:
-            return False
+        if auth.startswith("Basic "):
+            try:
+                decoded = base64.b64decode(auth[6:]).decode("utf-8")
+                _, _, token = decoded.partition(":")
+                if hmac.compare_digest(token, PROXY_TOKEN):
+                    clear_auth_failures(client_ip)
+                    return True
+            except Exception:
+                pass
+
+        record_auth_failure(client_ip)
+        self.send_response(407)
+        self.send_header("Proxy-Authenticate", 'Basic realm="GhostLink Proxy"')
+        self.end_headers()
+        return False
 
     def do_GET(self):
         self._handle_http_proxy("GET")
@@ -204,10 +257,11 @@ class GhostProxyHandler(BaseHTTPRequestHandler):
         self._handle_http_proxy("DELETE")
 
     def do_CONNECT(self):
-        if not self._is_proxy_authorized():
-            self.send_response(407)
-            self.send_header("Proxy-Authenticate", 'Basic realm="GhostLink Proxy"')
-            self.end_headers()
+        if not self._check_proxy_auth():
+            return
+
+        if len(self.path) > MAX_URL_LENGTH:
+            self.send_error(414, "URI Too Long")
             return
 
         host, _, port_str = self.path.partition(":")
@@ -245,13 +299,14 @@ class GhostProxyHandler(BaseHTTPRequestHandler):
             self.send_error(502, f"GhostLink Tunnel Error: {e}")
 
     def _handle_http_proxy(self, method):
-        if not self._is_proxy_authorized():
-            self.send_response(407)
-            self.send_header("Proxy-Authenticate", 'Basic realm="GhostLink Proxy"')
-            self.end_headers()
+        if not self._check_proxy_auth():
             return
 
         target_url = self.path
+        if len(target_url) > MAX_URL_LENGTH:
+            self.send_error(414, "URI Too Long")
+            return
+
         if not target_url.startswith("http://"):
             self.send_response(400)
             self.end_headers()
@@ -264,6 +319,10 @@ class GhostProxyHandler(BaseHTTPRequestHandler):
             return
 
         content_length = int(self.headers.get("Content-Length", 0))
+        if content_length > MAX_BODY_BYTES or content_length < 0:
+            self.send_error(413, "Payload Too Large: Exceeds 10MB memory safety limit.")
+            return
+
         post_data = self.rfile.read(content_length) if content_length > 0 else None
 
         req = urllib.request.Request(target_url, data=post_data, method=method)
@@ -274,13 +333,13 @@ class GhostProxyHandler(BaseHTTPRequestHandler):
         try:
             with urllib.request.urlopen(req, timeout=8) as resp:
                 status = resp.getcode()
-                resp_body = resp.read()
+                resp_body = resp.read(MAX_BODY_BYTES)
                 log_request(target_url, method, status, resp_body)
                 self.send_response(status)
                 self.end_headers()
                 self.wfile.write(resp_body)
         except urllib.error.HTTPError as e:
-            err_body = e.read()
+            err_body = e.read(MAX_BODY_BYTES)
             log_request(target_url, method, e.code, err_body)
             self.send_response(e.code)
             self.end_headers()
@@ -346,31 +405,54 @@ def analyze_traffic():
 class DashboardUIHandler(BaseHTTPRequestHandler):
     timeout = 15
 
-    def _is_authenticated(self) -> bool:
-        if not ADMIN_PASSWORD:
-            return True
+    def _send_security_headers(self):
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
+        self.send_header(
+            "Content-Security-Policy",
+            "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none';",
+        )
+
+    def _check_dashboard_auth(self) -> bool:
+        """Enforces mandatory Basic Auth with brute-force IP lockout."""
+        client_ip = self.client_address[0]
+        if is_ip_locked_out(client_ip):
+            self.send_response(429)
+            self._send_security_headers()
+            self.end_headers()
+            self.wfile.write(b"429 Too Many Failed Attempts: IP locked for 5 minutes.")
+            return False
+
         auth_header = self.headers.get("Authorization", "")
-        if not auth_header.startswith("Basic "):
-            return False
-        try:
-            decoded = base64.b64decode(auth_header[6:]).decode("utf-8")
-            user, _, pwd = decoded.partition(":")
-            return hmac.compare_digest(user, ADMIN_USER) and hmac.compare_digest(pwd, ADMIN_PASSWORD)
-        except Exception:
-            return False
+        if auth_header.startswith("Basic "):
+            try:
+                decoded = base64.b64decode(auth_header[6:]).decode("utf-8")
+                user, _, pwd = decoded.partition(":")
+                if hmac.compare_digest(user, ADMIN_USER) and hmac.compare_digest(pwd, ADMIN_PASSWORD):
+                    clear_auth_failures(client_ip)
+                    return True
+            except Exception:
+                pass
+
+        record_auth_failure(client_ip)
+        self.send_response(401)
+        self.send_header("WWW-Authenticate", 'Basic realm="GhostLink Enterprise FinOps"')
+        self._send_security_headers()
+        self.end_headers()
+        self.wfile.write(b"401 Unauthorized")
+        return False
 
     def do_GET(self):
         if self.path == "/healthz":
             self.send_response(200)
+            self._send_security_headers()
             self.end_headers()
             self.wfile.write(b"OK")
             return
 
-        if not self._is_authenticated():
-            self.send_response(401)
-            self.send_header("WWW-Authenticate", 'Basic realm="GhostLink Enterprise FinOps"')
-            self.end_headers()
-            self.wfile.write(b"401 Unauthorized")
+        if not self._check_dashboard_auth():
             return
 
         report, total_savings, zombie_count, security_risks = analyze_traffic()
@@ -379,6 +461,7 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
         if self.path == "/api/audit":
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
+            self._send_security_headers()
             self.end_headers()
             self.wfile.write(json.dumps({
                 "licensed_org": LICENSE_INFO["org"],
@@ -434,7 +517,7 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
             <div class="title">GhostLink {html.escape(LICENSE_INFO['tier'])}</div>
             <div class="subtitle">Licensed to: <strong>{html.escape(LICENSE_INFO['org'])}</strong> (Valid until {exp_str})</div>
         </div>
-        <div class="subtitle">ECDSA Signed • UI Auth: <strong>{"ON" if ADMIN_PASSWORD else "OFF"}</strong> • Proxy Auth: <strong>{"ON" if PROXY_TOKEN else "OFF"}</strong></div>
+        <div class="subtitle">ECDSA Signed • UI Auth: <strong>MANDATORY ON</strong> • Brute-Force Lockout: <strong>ON</strong></div>
     </div>
     <div class="grid">
         <div class="card"><div class="card-label">Est. Annual Recoverable Waste</div><div class="card-val green">£{total_savings:,.2f}</div></div>
@@ -449,6 +532,7 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
 
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
+        self._send_security_headers()
         self.end_headers()
         self.wfile.write(html_page.encode("utf-8"))
 
@@ -477,6 +561,8 @@ def run_server(port, handler):
 if __name__ == "__main__":
     init_db()
     print(f"[*] Asymmetric License Verified: {LICENSE_INFO['org']} ({LICENSE_INFO['tier']})")
+    if AUTO_GENERATED_PWD:
+        print(f"[!] GHOSTLINK_ADMIN_PASSWORD not set. Generated one-time admin password: {ADMIN_PASSWORD}")
     threading.Thread(target=background_watcher, daemon=True).start()
     threading.Thread(target=run_server, args=(PROXY_PORT, GhostProxyHandler), daemon=True).start()
     run_server(DASHBOARD_PORT, DashboardUIHandler)
