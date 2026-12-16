@@ -11,7 +11,7 @@ COPY ghostlink_enterprise.py /app/ghostlink_enterprise.py
 
 USER ghostlink
 
-ENV GHOSTLINK_DB_PATH="/data/ghostlink_enterprise.db"
+ENV GHOSTLINK_DB_PATH="/data/ghostlink_enterprise.db.enc"
 ENV GHOSTLINK_PROXY_PORT=8888
 ENV GHOSTLINK_DASHBOARD_PORT=8889
 

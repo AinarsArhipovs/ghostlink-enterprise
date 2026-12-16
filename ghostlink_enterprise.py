@@ -23,6 +23,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 
 # --- PASTE YOUR GENERATED PUBLIC KEY BELOW (KEEP THE TRIPLE QUOTES) ---
 VENDOR_PUBLIC_KEY_PEM = b"""-----BEGIN PUBLIC KEY-----
@@ -30,10 +32,25 @@ MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEGh32Tx6alnySqsPRR7FSGAo6AXXy
 aswISmSw2SkvcpuE1ATQIyT7Ccf0kRFIzI5ko1GA8xEfz4HEIfcxDYHb8w==
 -----END PUBLIC KEY-----"""
 
-DB_FILE = os.environ.get("GHOSTLINK_DB_PATH", "ghostlink_enterprise.db")
+DB_FILE = os.environ.get("GHOSTLINK_DB_PATH", "ghostlink_enterprise.db.enc")
 PROXY_PORT = int(os.environ.get("GHOSTLINK_PROXY_PORT", 8888))
 DASHBOARD_PORT = int(os.environ.get("GHOSTLINK_DASHBOARD_PORT", 8889))
 LICENSE_KEY = os.environ.get("GHOSTLINK_LICENSE_KEY", "")
+
+# AES-256-GCM Database Encryption at Rest
+_RAW_DB_KEY = os.environ.get("GHOSTLINK_DB_ENCRYPTION_KEY", "")
+if _RAW_DB_KEY:
+    _kdf = PBKDF2HMAC(
+        algorithm=hashes.SHA256(),
+        length=32,
+        salt=b"ghostlink-at-rest-salt-v1",
+        iterations=200_000,
+    )
+    DB_AES_KEY = _kdf.derive(_RAW_DB_KEY.encode("utf-8"))
+    DB_KEY_MODE = "CUSTOMER-MANAGED AES-256-GCM"
+else:
+    DB_AES_KEY = AESGCM.generate_key(bit_length=256)
+    DB_KEY_MODE = "EPHEMERAL AES-256-GCM"
 
 # Optional Native TLS 1.3 Certificates for HTTPS Dashboard (port 8889)
 TLS_CERT_FILE = os.environ.get("GHOSTLINK_TLS_CERT", "")
@@ -78,6 +95,11 @@ _AUTH_FAILURES = {}
 _AUTH_LOCK = threading.Lock()
 _DNS_CACHE = {}
 
+# Thread-safe Encrypted In-Memory SQLite Engine
+_DB_CONN = None
+_DB_LOCK = threading.Lock()
+_DB_DIRTY = False
+
 def security_audit_log(event_type: str, detail: str, client_ip: str = "system"):
     entry = {
         "ts": datetime.now(timezone.utc).isoformat(),
@@ -87,6 +109,86 @@ def security_audit_log(event_type: str, detail: str, client_ip: str = "system"):
         "detail": detail,
     }
     print(json.dumps(entry), flush=True)
+
+def _save_encrypted_db_locked():
+    """Serializes in-memory SQLite DB, encrypts with AES-256-GCM, and writes atomically to disk."""
+    global _DB_DIRTY
+    if _DB_CONN is None:
+        return
+    raw_sqlite_bytes = _DB_CONN.serialize()
+    nonce = os.urandom(12)
+    ciphertext = AESGCM(DB_AES_KEY).encrypt(nonce, raw_sqlite_bytes, b"ghostlink-db-v1")
+
+    db_dir = os.path.dirname(DB_FILE)
+    if db_dir:
+        os.makedirs(db_dir, exist_ok=True)
+    tmp_path = f"{DB_FILE}.tmp.{os.getpid()}"
+    with open(tmp_path, "wb") as f:
+        f.write(b"GLENC1" + nonce + ciphertext)
+    os.replace(tmp_path, DB_FILE)
+    _DB_DIRTY = False
+
+def _load_encrypted_db_bytes() -> bytes | None:
+    if not os.path.exists(DB_FILE):
+        return None
+    try:
+        with open(DB_FILE, "rb") as f:
+            blob = f.read()
+        if not blob.startswith(b"GLENC1") or len(blob) < 34:
+            raise ValueError("Invalid encrypted database header")
+        nonce = blob[6:18]
+        ciphertext = blob[18:]
+        return AESGCM(DB_AES_KEY).decrypt(nonce, ciphertext, b"ghostlink-db-v1")
+    except Exception as e:
+        security_audit_log("DB_DECRYPT_WARNING", f"Could not decrypt existing DB (starting fresh): {e}")
+        return None
+
+def init_db():
+    global _DB_CONN
+    with _DB_LOCK:
+        _DB_CONN = sqlite3.connect(":memory:", check_same_thread=False)
+        existing_bytes = _load_encrypted_db_bytes()
+        if existing_bytes:
+            _DB_CONN.deserialize(existing_bytes)
+
+        c = _DB_CONN.cursor()
+        c.execute("""
+            CREATE TABLE IF NOT EXISTS traffic_log (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                endpoint TEXT, method TEXT, caller TEXT, status_code INTEGER,
+                payload_hash TEXT, bytes_transferred INTEGER, timestamp REAL
+            )
+        """)
+        c.execute("""
+            CREATE TABLE IF NOT EXISTS alerted_endpoints (
+                endpoint TEXT PRIMARY KEY, alert_type TEXT, alerted_at REAL
+            )
+        """)
+        c.execute("""
+            CREATE TABLE IF NOT EXISTS quarantined_endpoints (
+                endpoint TEXT PRIMARY KEY, mode TEXT, quarantined_at REAL
+            )
+        """)
+        _DB_CONN.commit()
+        _save_encrypted_db_locked()
+
+def db_execute(query: str, params: tuple = (), fetch: str = "none", flush_now: bool = False):
+    """Thread-safe wrapper for encrypted SQLite operations."""
+    global _DB_DIRTY
+    with _DB_LOCK:
+        c = _DB_CONN.cursor()
+        c.execute(query, params)
+        if fetch == "one":
+            res = c.fetchone()
+        elif fetch == "all":
+            res = c.fetchall()
+        else:
+            res = None
+            _DB_CONN.commit()
+            _DB_DIRTY = True
+            if flush_now:
+                _save_encrypted_db_locked()
+        return res
 
 def generate_csrf_token() -> str:
     return hmac.new(CSRF_SECRET, b"ghostlink-ui-action", hashlib.sha256).hexdigest()
@@ -125,7 +227,6 @@ def clear_auth_failures(client_ip: str):
         _AUTH_FAILURES.pop(client_ip, None)
 
 def validate_license(key: str) -> dict:
-    """Verifies asymmetric ECDSA P-256 signature, plan tier, and expiration date offline."""
     if not key or not key.startswith("GL-") or "." not in key:
         print("[FATAL] Missing or malformed GHOSTLINK_LICENSE_KEY. Contact sales@ghostlink.io.")
         sys.exit(1)
@@ -200,92 +301,44 @@ def is_blocked_destination(hostname: str) -> bool:
     except Exception:
         return True
 
-def init_db():
-    db_dir = os.path.dirname(DB_FILE)
-    if db_dir:
-        os.makedirs(db_dir, exist_ok=True)
-    conn = sqlite3.connect(DB_FILE)
-    c = conn.cursor()
-    c.execute("PRAGMA journal_mode=WAL;")
-    c.execute("""
-        CREATE TABLE IF NOT EXISTS traffic_log (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            endpoint TEXT, method TEXT, caller TEXT, status_code INTEGER,
-            payload_hash TEXT, bytes_transferred INTEGER, timestamp REAL
-        )
-    """)
-    c.execute("""
-        CREATE TABLE IF NOT EXISTS alerted_endpoints (
-            endpoint TEXT PRIMARY KEY, alert_type TEXT, alerted_at REAL
-        )
-    """)
-    c.execute("""
-        CREATE TABLE IF NOT EXISTS quarantined_endpoints (
-            endpoint TEXT PRIMARY KEY, mode TEXT, quarantined_at REAL
-        )
-    """)
-    conn.commit()
-    conn.close()
-
 def is_quarantined(endpoint: str) -> bool:
-    conn = sqlite3.connect(DB_FILE)
-    c = conn.cursor()
-    c.execute("SELECT 1 FROM quarantined_endpoints WHERE endpoint = ?", (endpoint,))
-    found = c.fetchone() is not None
-    conn.close()
-    return found
+    return db_execute("SELECT 1 FROM quarantined_endpoints WHERE endpoint = ?", (endpoint,), fetch="one") is not None
 
 def set_quarantine(endpoint: str, active: bool, mode: str = "MANUAL"):
     if not endpoint or len(endpoint) > MAX_URL_LENGTH:
         return
-    conn = sqlite3.connect(DB_FILE)
-    c = conn.cursor()
     if active:
-        c.execute(
+        db_execute(
             "INSERT OR REPLACE INTO quarantined_endpoints (endpoint, mode, quarantined_at) VALUES (?, ?, ?)",
             (endpoint, mode, time.time()),
+            flush_now=True,
         )
         security_audit_log("ENDPOINT_QUARANTINED", f"Circuit breaker ({mode}) activated for {endpoint}")
     else:
-        c.execute("DELETE FROM quarantined_endpoints WHERE endpoint = ?", (endpoint,))
+        db_execute("DELETE FROM quarantined_endpoints WHERE endpoint = ?", (endpoint,), flush_now=True)
         security_audit_log("ENDPOINT_RELEASED", f"Circuit breaker lifted for {endpoint}")
-    conn.commit()
-    conn.close()
 
 def get_quarantined_map() -> dict:
-    conn = sqlite3.connect(DB_FILE)
-    c = conn.cursor()
-    c.execute("SELECT endpoint, mode FROM quarantined_endpoints")
-    result = {row[0]: row[1] for row in c.fetchall()}
-    conn.close()
-    return result
+    rows = db_execute("SELECT endpoint, mode FROM quarantined_endpoints", fetch="all") or []
+    return {row[0]: row[1] for row in rows}
 
 def purge_old_logs():
     cutoff = time.time() - (RETENTION_DAYS * 86400)
-    conn = sqlite3.connect(DB_FILE)
-    c = conn.cursor()
-    c.execute("DELETE FROM traffic_log WHERE timestamp < ?", (cutoff,))
-    conn.commit()
-    conn.close()
+    db_execute("DELETE FROM traffic_log WHERE timestamp < ?", (cutoff,), flush_now=True)
 
 def send_slack_alert(endpoint, caller, diagnosis, est_annual_waste, force_new: bool = False):
     if not SLACK_WEBHOOK_URL or not SLACK_WEBHOOK_URL.startswith("https://slack.com"):
         return
 
-    conn = sqlite3.connect(DB_FILE)
-    c = conn.cursor()
     if not force_new:
-        c.execute("SELECT 1 FROM alerted_endpoints WHERE endpoint = ?", (endpoint,))
-        if c.fetchone():
-            conn.close()
+        if db_execute("SELECT 1 FROM alerted_endpoints WHERE endpoint = ?", (endpoint,), fetch="one"):
             return
 
-    c.execute(
+    db_execute(
         "INSERT OR REPLACE INTO alerted_endpoints (endpoint, alert_type, alerted_at) VALUES (?, ?, ?)",
         (endpoint, diagnosis, time.time()),
+        flush_now=True,
     )
-    conn.commit()
-    conn.close()
 
     message = {
         "blocks": [
@@ -316,16 +369,12 @@ def send_slack_alert(endpoint, caller, diagnosis, est_annual_waste, force_new: b
 
 def log_request(endpoint, method, caller, status_code, body_bytes):
     payload_hash = hashlib.sha256(body_bytes).hexdigest()[:12]
-    conn = sqlite3.connect(DB_FILE)
-    c = conn.cursor()
-    c.execute(
+    db_execute(
         """INSERT INTO traffic_log 
            (endpoint, method, caller, status_code, payload_hash, bytes_transferred, timestamp) 
            VALUES (?, ?, ?, ?, ?, ?, ?)""",
         (endpoint, method, caller, status_code, payload_hash, len(body_bytes), time.time()),
     )
-    conn.commit()
-    conn.close()
 
 class GhostProxyHandler(BaseHTTPRequestHandler):
     timeout = 15
@@ -488,9 +537,8 @@ class GhostProxyHandler(BaseHTTPRequestHandler):
 
 def analyze_traffic():
     quarantined_map = get_quarantined_map()
-    conn = sqlite3.connect(DB_FILE)
-    c = conn.cursor()
-    c.execute("""
+    rows = db_execute(
+        """
         SELECT 
             endpoint,
             COUNT(*) as total_calls,
@@ -501,9 +549,9 @@ def analyze_traffic():
             MAX(timestamp) as last_seen,
             (SELECT caller FROM traffic_log t2 WHERE t2.endpoint = traffic_log.endpoint GROUP BY caller ORDER BY COUNT(*) DESC LIMIT 1) as top_caller
         FROM traffic_log GROUP BY endpoint
-    """)
-    rows = c.fetchall()
-    conn.close()
+        """,
+        fetch="all",
+    ) or []
 
     report, total_annual_savings, zombie_count, security_risks, total_calls_all = [], 0.0, 0, 0, 0
 
@@ -804,7 +852,7 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
     <div class="header">
         <div>
             <div class="title">GhostLink {html.escape(LICENSE_INFO['tier'])}</div>
-            <div class="subtitle">Licensed to: <strong>{html.escape(LICENSE_INFO['org'])}</strong> (Valid until {exp_str}) • Transport: <strong>{tls_badge}</strong> • {enterprise_badge}</div>
+            <div class="subtitle">Licensed to: <strong>{html.escape(LICENSE_INFO['org'])}</strong> (Valid until {exp_str}) • Storage: <strong>{DB_KEY_MODE}</strong> • {enterprise_badge}</div>
         </div>
         <div class="export-bar">
             {metrics_btn}
@@ -841,6 +889,9 @@ def background_watcher():
     while True:
         try:
             analyze_traffic()
+            with _DB_LOCK:
+                if _DB_DIRTY:
+                    _save_encrypted_db_locked()
             if time.time() - last_purge > 3600:
                 purge_old_logs()
                 last_purge = time.time()
@@ -860,6 +911,7 @@ def run_server(port, handler, use_tls: bool = False):
 if __name__ == "__main__":
     init_db()
     print(f"[*] Asymmetric License Verified: {LICENSE_INFO['org']} ({LICENSE_INFO['tier']})")
+    print(f"[*] Storage Encryption Active: {DB_KEY_MODE} ({DB_FILE})")
     if AUTO_GENERATED_PWD:
         print(f"[!] GHOSTLINK_ADMIN_PASSWORD not set. Generated one-time admin password: {ADMIN_PASSWORD}")
     threading.Thread(target=background_watcher, daemon=True).start()
