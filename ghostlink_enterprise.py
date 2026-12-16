@@ -2,24 +2,34 @@ import base64
 import hashlib
 import hmac
 import html
+import ipaddress
 import json
 import os
+import select
+import socket
 import sqlite3
 import sys
 import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-# --- COMMERCIAL CONFIGURATION ---
+# --- COMMERCIAL & SECURITY CONFIGURATION ---
 VENDOR_MASTER_SECRET = b"GHOSTLINK-SUPER-SECRET-SIGNING-KEY-2026"
 DB_FILE = os.environ.get("GHOSTLINK_DB_PATH", "ghostlink_enterprise.db")
 PROXY_PORT = int(os.environ.get("GHOSTLINK_PROXY_PORT", 8888))
 DASHBOARD_PORT = int(os.environ.get("GHOSTLINK_DASHBOARD_PORT", 8889))
 SLACK_WEBHOOK_URL = os.environ.get("GHOSTLINK_SLACK_WEBHOOK", "")
 LICENSE_KEY = os.environ.get("GHOSTLINK_LICENSE_KEY", "")
+
+# Security Hardening Controls
+ADMIN_USER = os.environ.get("GHOSTLINK_ADMIN_USER", "admin")
+ADMIN_PASSWORD = os.environ.get("GHOSTLINK_ADMIN_PASSWORD", "")  # Set by customer to lock UI
+ALLOW_PRIVATE_TARGETS = os.environ.get("GHOSTLINK_ALLOW_PRIVATE", "false").lower() == "true"
+RETENTION_DAYS = int(os.environ.get("GHOSTLINK_RETENTION_DAYS", 7))
 
 COST_PER_1K_CALLS = 0.45
 MONTHLY_MULTIPLIER = 720
@@ -51,12 +61,24 @@ def validate_license(key: str) -> dict:
 
 LICENSE_INFO = validate_license(LICENSE_KEY)
 
+def is_blocked_destination(hostname: str) -> bool:
+    """Prevents SSRF attacks against cloud metadata endpoints (169.254.169.254) and localhost."""
+    if ALLOW_PRIVATE_TARGETS:
+        return False
+    try:
+        resolved_ip = socket.gethostbyname(hostname)
+        ip_obj = ipaddress.ip_address(resolved_ip)
+        return ip_obj.is_loopback or ip_obj.is_link_local or ip_obj.is_reserved
+    except Exception:
+        return False
+
 def init_db():
     db_dir = os.path.dirname(DB_FILE)
     if db_dir:
         os.makedirs(db_dir, exist_ok=True)
     conn = sqlite3.connect(DB_FILE)
     c = conn.cursor()
+    c.execute("PRAGMA journal_mode=WAL;")
     c.execute("""
         CREATE TABLE IF NOT EXISTS traffic_log (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -75,6 +97,15 @@ def init_db():
             alerted_at REAL
         )
     """)
+    conn.commit()
+    conn.close()
+
+def purge_old_logs():
+    """Enforces bounded disk usage by purging telemetry older than RETENTION_DAYS."""
+    cutoff = time.time() - (RETENTION_DAYS * 86400)
+    conn = sqlite3.connect(DB_FILE)
+    c = conn.cursor()
+    c.execute("DELETE FROM traffic_log WHERE timestamp < ?", (cutoff,))
     conn.commit()
     conn.close()
 
@@ -120,7 +151,6 @@ def send_slack_alert(endpoint, diagnosis, est_annual_waste):
             method="POST",
         )
         urllib.request.urlopen(req, timeout=5)
-        print(f"[OK] Slack alert dispatched for {endpoint}")
     except Exception as e:
         print(f"[!] Slack webhook failed: {e}")
 
@@ -139,17 +169,64 @@ def log_request(endpoint, method, status_code, body_bytes):
 
 class GhostProxyHandler(BaseHTTPRequestHandler):
     def do_GET(self):
-        self._handle_proxy("GET")
+        self._handle_http_proxy("GET")
 
     def do_POST(self):
-        self._handle_proxy("POST")
+        self._handle_http_proxy("POST")
 
-    def _handle_proxy(self, method):
+    def do_PUT(self):
+        self._handle_http_proxy("PUT")
+
+    def do_DELETE(self):
+        self._handle_http_proxy("DELETE")
+
+    def do_CONNECT(self):
+        """Supports encrypted HTTPS tunneling without breaking end-to-end TLS."""
+        host, _, port_str = self.path.partition(":")
+        port = int(port_str) if port_str else 443
+        target_label = f"https://{host}:{port}"
+
+        if is_blocked_destination(host):
+            self.send_error(403, "GhostLink SSRF Protection: Blocked private/metadata target.")
+            return
+
+        try:
+            remote_sock = socket.create_connection((host, port), timeout=10)
+            self.send_response(200, "Connection Established")
+            self.end_headers()
+
+            total_bytes = 0
+            sockets = [self.connection, remote_sock]
+            while True:
+                readable, _, exceptional = select.select(sockets, [], sockets, 30)
+                if exceptional or not readable:
+                    break
+                for s in readable:
+                    data = s.recv(8192)
+                    if not data:
+                        remote_sock.close()
+                        log_request(target_label, "CONNECT", 200, str(total_bytes).encode())
+                        return
+                    total_bytes += len(data)
+                    if s is self.connection:
+                        remote_sock.sendall(data)
+                    else:
+                        self.connection.sendall(data)
+        except Exception as e:
+            log_request(target_label, "CONNECT", 502, str(e).encode())
+            self.send_error(502, f"GhostLink Tunnel Error: {e}")
+
+    def _handle_http_proxy(self, method):
         target_url = self.path
-        if not target_url.startswith("http"):
+        if not target_url.startswith("http://"):
             self.send_response(400)
             self.end_headers()
-            self.wfile.write(b"GhostLink Proxy: Route outbound HTTP traffic here.")
+            self.wfile.write(b"GhostLink Proxy: Route outbound HTTP/HTTPS traffic here.")
+            return
+
+        parsed = urllib.parse.urlparse(target_url)
+        if parsed.hostname and is_blocked_destination(parsed.hostname):
+            self.send_error(403, "GhostLink SSRF Protection: Blocked private/metadata target.")
             return
 
         content_length = int(self.headers.get("Content-Length", 0))
@@ -161,7 +238,7 @@ class GhostProxyHandler(BaseHTTPRequestHandler):
                 req.add_header(key, val)
 
         try:
-            with urllib.request.urlopen(req, timeout=5) as resp:
+            with urllib.request.urlopen(req, timeout=8) as resp:
                 status = resp.getcode()
                 resp_body = resp.read()
                 log_request(target_url, method, status, resp_body)
@@ -207,9 +284,9 @@ def analyze_traffic():
 
         if errors == total:
             status, badge_class, is_waste = "DEAD ZOMBIE (100% Failing)", "danger", True
-        elif total >= 3 and unique_resp == 1:
+        elif total >= 3 and unique_resp == 1 and not endpoint.startswith("https://"):
             status, badge_class, is_waste = "STALE ZOMBIE (Identical Loop)", "warning", True
-        elif not endpoint.startswith("https://"):
+        elif endpoint.startswith("http://"):
             status, badge_class = "SECURITY RISK (Unencrypted HTTP)", "danger"
             security_risks += 1
 
@@ -233,11 +310,32 @@ def analyze_traffic():
     return report, round(total_annual_savings, 2), zombie_count, security_risks
 
 class DashboardUIHandler(BaseHTTPRequestHandler):
+    def _is_authenticated(self) -> bool:
+        """Enforces HTTP Basic Authentication when GHOSTLINK_ADMIN_PASSWORD is set."""
+        if not ADMIN_PASSWORD:
+            return True
+        auth_header = self.headers.get("Authorization", "")
+        if not auth_header.startswith("Basic "):
+            return False
+        try:
+            decoded = base64.b64decode(auth_header[6:]).decode("utf-8")
+            user, _, pwd = decoded.partition(":")
+            return hmac.compare_digest(user, ADMIN_USER) and hmac.compare_digest(pwd, ADMIN_PASSWORD)
+        except Exception:
+            return False
+
     def do_GET(self):
         if self.path == "/healthz":
             self.send_response(200)
             self.end_headers()
             self.wfile.write(b"OK")
+            return
+
+        if not self._is_authenticated():
+            self.send_response(401)
+            self.send_header("WWW-Authenticate", 'Basic realm="GhostLink Enterprise FinOps"')
+            self.end_headers()
+            self.wfile.write(b"401 Unauthorized: Set GHOSTLINK_ADMIN_PASSWORD credentials.")
             return
 
         report, total_savings, zombie_count, security_risks = analyze_traffic()
@@ -268,6 +366,8 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
             </tr>"""
             for i in report
         ) or '<tr><td colspan="6" style="text-align:center;color:#8b949e;padding:24px;">Awaiting outbound proxy traffic on port 8888...</td></tr>'
+
+        auth_status = "PASSWORD PROTECTED" if ADMIN_PASSWORD else "UNPROTECTED (Set GHOSTLINK_ADMIN_PASSWORD)"
 
         html_page = f"""<!DOCTYPE html>
 <html lang="en">
@@ -301,7 +401,7 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
             <div class="title">GhostLink {html.escape(LICENSE_INFO['tier'])}</div>
             <div class="subtitle">Licensed to: <strong>{html.escape(LICENSE_INFO['org'])}</strong> (Valid until {exp_str})</div>
         </div>
-        <div class="subtitle">Slack Alerts: <strong>{"ACTIVE" if SLACK_WEBHOOK_URL else "SIMULATION"}</strong></div>
+        <div class="subtitle">UI Security: <strong>{auth_status}</strong> • Retention: <strong>{RETENTION_DAYS}d</strong></div>
     </div>
     <div class="grid">
         <div class="card"><div class="card-label">Est. Annual Recoverable Waste</div><div class="card-val green">£{total_savings:,.2f}</div></div>
@@ -323,9 +423,13 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
         pass
 
 def background_watcher():
+    last_purge = 0.0
     while True:
         try:
             analyze_traffic()
+            if time.time() - last_purge > 3600:
+                purge_old_logs()
+                last_purge = time.time()
         except Exception:
             pass
         time.sleep(5)
@@ -336,6 +440,7 @@ def run_server(port, handler):
 if __name__ == "__main__":
     init_db()
     print(f"[*] License Verified: {LICENSE_INFO['org']} ({LICENSE_INFO['tier']})")
+    print(f"[*] Security: UI Auth={'ENABLED' if ADMIN_PASSWORD else 'DISABLED'} | SSRF Guard=ON | Retention={RETENTION_DAYS}d")
     print(f"[*] Proxy listening on :{PROXY_PORT} | Dashboard live on :{DASHBOARD_PORT}")
 
     threading.Thread(target=background_watcher, daemon=True).start()

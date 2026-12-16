@@ -1,12 +1,16 @@
 replicaCount: 1
 
 image:
-  repository: yourcompany/ghostlink-enterprise
-  tag: "1.0.0"
+  repository: ghcr.io/ainarsarhipovs/ghostlink-enterprise
+  tag: "1.1.0"
   pullPolicy: IfNotPresent
 
 license:
-  key: "" # Customer supplies their GL-... key here
+  key: "" # Customer supplies their GL-... key
+
+security:
+  adminPassword: "changeme-ghostlink-admin" # Protects Web UI on port 8889
+  retentionDays: 7
 
 slack:
   webhookUrl: "" # Customer supplies Slack Incoming Webhook URL
@@ -14,8 +18,4 @@ slack:
 service:
   proxyPort: 8888
   dashboardPort: 8889
-  dashboardType: ClusterIP # Change to LoadBalancer or use Ingress
-
-persistence:
-  enabled: true
-  size: 2Gi
+  dashboardType: ClusterIP

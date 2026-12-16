@@ -32,6 +32,11 @@ spec:
                 secretKeyRef:
                   name: {{ .Release.Name }}-secrets
                   key: slack-webhook
+            - name: GHOSTLINK_ADMIN_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Release.Name }}-secrets
+                  key: admin-password
           livenessProbe:
             httpGet:
               path: /healthz
