@@ -50,6 +50,11 @@ spec:
                 secretKeyRef:
                   name: {{ .Release.Name }}-secrets
                   key: admin-password
+            - name: GHOSTLINK_DB_ENCRYPTION_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Release.Name }}-secrets
+                  key: db-encryption-key
           livenessProbe:
             httpGet:
               path: /healthz

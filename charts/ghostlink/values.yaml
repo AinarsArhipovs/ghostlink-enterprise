@@ -2,20 +2,21 @@ replicaCount: 1
 
 image:
   repository: ghcr.io/ainarsarhipovs/ghostlink-enterprise
-  tag: "1.7.0"
+  tag: "1.7.1"
   pullPolicy: IfNotPresent
 
 license:
-  key: "" # Customer supplies their GL-... key
+  key: "" # Required: Your GL-... license key
 
 security:
-  adminPassword: "" # Leave blank to auto-generate a secure password in pod logs, or set explicitly
+  adminPassword: "" # Optional: Set dashboard password (auto-generates if blank)
+  dbEncryptionKey: "" # Optional: Set passphrase to persist AES-256-GCM encrypted DB across restarts
   retentionDays: 7
   networkPolicy:
     enabled: true
 
 slack:
-  webhookUrl: "" # Customer supplies Slack Incoming Webhook URL
+  webhookUrl: "" # Optional: Slack Incoming Webhook URL (https://slack.com...)
 
 service:
   proxyPort: 8888
