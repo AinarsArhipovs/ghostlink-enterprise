@@ -93,7 +93,24 @@ MAX_AUTH_FAILURES = 5
 LOCKOUT_SECONDS = 300
 
 EGRESS_COST_PER_GB = 0.108
-HOURS_PER_MONTH = 730.0
+HOURS_PER_MONTH = 730.0 
+CURRENCY_RATES = {
+    "GBP": ("£", 1.0),
+    "USD": ("$", 1.27),
+    "EUR": ("€", 1.17),
+}
+
+def get_active_currency() -> tuple:
+    row = db_execute("SELECT value FROM system_state WHERE key = 'currency'", fetch="one")
+    code = row[0] if (row and row[0] in CURRENCY_RATES) else "GBP"
+    sym, rate = CURRENCY_RATES[code]
+    return code, sym, rate
+
+def fmt_currency(gbp_val: float, decimals: int = 2) -> str:
+    _, sym, rate = get_active_currency()
+    val = gbp_val * rate
+    return f"{sym}{val:,.{decimals}f}"
+
 AI_VENDOR_KEYWORDS = ("openai.com", "anthropic.com", "bedrock", "googleapis.com", "deepseek.com", "huggingface.co", "cohere.com")
 
 _AUTH_FAILURES = {}
@@ -472,7 +489,7 @@ def send_slack_alert(endpoint, caller, diagnosis, est_annual_waste, force_new: b
                     {"type": "mrkdwn", "text": f"*Organization:*\n{LICENSE_INFO['org']} ({LICENSE_INFO['tier']})"},
                     {"type": "mrkdwn", "text": f"*Source Workload:*\n`{caller}`"},
                     {"type": "mrkdwn", "text": f"*Target Endpoint:*\n`{endpoint}`"},
-                    {"type": "mrkdwn", "text": f"*Est. Annual Waste:*\n£{est_annual_waste:,.2f}/yr"},
+                    {"type": "mrkdwn", "text": f"*Est. Annual Waste:*\n{fmt_currency(est_annual_waste)}/yr"},
                     {"type": "mrkdwn", "text": f"*Diagnosis:*\n{diagnosis}"},
                 ],
             },
@@ -483,7 +500,7 @@ def send_slack_alert(endpoint, caller, diagnosis, est_annual_waste, force_new: b
 def send_weekly_executive_digest(report: list, total_savings: float, zombie_count: int, security_risks: int) -> bool:
     top_offenders = sorted(report, key=lambda x: x["est_annual_waste"], reverse=True)[:3]
     offenders_lines = "\n".join(
-        f"• `{item['top_caller']}` → `{item['endpoint']}` (*£{item['est_annual_waste']:,.2f}/yr* — {item['diagnosis']})"
+        f"• `{item['top_caller']}` → `{item['endpoint']}` (*{fmt_currency(item['est_annual_waste'])}/yr* — {item['diagnosis']})"
         for item in top_offenders
         if item["est_annual_waste"] > 0
     ) or "• No active zombie or budget waste detected this week."
@@ -494,7 +511,7 @@ def send_weekly_executive_digest(report: list, total_savings: float, zombie_coun
             {
                 "type": "section",
                 "fields": [
-                    {"type": "mrkdwn", "text": f"*Annualized Savings Identified:*\n£{total_savings:,.2f}/yr"},
+                    {"type": "mrkdwn", "text": f"*Annualized Savings Identified:*\n{fmt_currency(total_savings)}/yr"},
                     {"type": "mrkdwn", "text": f"*Active Governance & Waste Issues:*\n{zombie_count}"},
                     {"type": "mrkdwn", "text": f"*Unencrypted Security Risks:*\n{security_risks}"},
                     {"type": "mrkdwn", "text": f"*License Tier:*\n{LICENSE_INFO['tier']}"},
@@ -507,6 +524,7 @@ def send_weekly_executive_digest(report: list, total_savings: float, zombie_coun
         ]
     }
     return post_slack_payload(message)
+
 
 def log_request(endpoint, method, caller, status_code, body_bytes, latency_ms: int = 0):
     payload_hash = hashlib.sha256(body_bytes).hexdigest()[:12]
@@ -810,6 +828,7 @@ def analyze_traffic():
     quarantined_map = get_quarantined_map()
     budget_caps = get_budget_caps_map()
     approved_ai = get_approved_ai_set()
+    _, sym, rate = get_active_currency()
 
     rows = db_execute(
         """
@@ -839,17 +858,17 @@ def analyze_traffic():
 
         q_mode = quarantined_map.get(endpoint)
         is_q = q_mode is not None
-        cap_gbp = budget_caps.get(endpoint)
+        cap_val = budget_caps.get(endpoint)
         is_shadow_ai = (category == "AI / LLM Inference") and (endpoint not in approved_ai)
         status, badge_class, is_waste = "HEALTHY", "healthy", False
 
         if is_q:
             label_prefix = "BUDGET CAP TRIPPED" if q_mode == "BUDGET" else ("AUTO-QUARANTINED" if q_mode == "AUTO" else "QUARANTINED")
             status, badge_class, is_waste = f"{label_prefix} (Spend Stopped)", "quarantined", True
-        elif cap_gbp is not None and est_monthly_cost > cap_gbp:
+        elif cap_val is not None and (est_monthly_cost * rate) > cap_val:
             set_quarantine(endpoint, active=True, mode="BUDGET")
             is_q = True
-            status, badge_class, is_waste = f"BUDGET CAP TRIPPED (>£{cap_gbp:,.0f}/mo)", "quarantined", True
+            status, badge_class, is_waste = f"BUDGET CAP TRIPPED (>{sym}{cap_val:,.0f}/mo)", "quarantined", True
             threading.Thread(
                 target=send_slack_alert,
                 args=(endpoint, caller_label, status, est_annual_cost, True),
@@ -901,7 +920,7 @@ def analyze_traffic():
             "data_kb": round(total_bytes / 1024, 2),
             "est_annual_waste": round(est_annual_cost if is_waste else 0.0, 2),
             "est_monthly_cost": est_monthly_cost,
-            "budget_cap_gbp": cap_gbp,
+            "budget_cap_gbp": cap_val,
             "is_shadow_ai": is_shadow_ai,
             "diagnosis": status,
             "badge_class": badge_class,
@@ -909,6 +928,7 @@ def analyze_traffic():
         })
 
     return report, round(total_annual_savings, 2), zombie_count, security_risks, total_calls_all
+
 
 class DashboardUIHandler(BaseHTTPRequestHandler):
     timeout = 15
@@ -992,6 +1012,10 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
                 db_execute("DELETE FROM budget_caps WHERE endpoint = ?", (endpoint,), flush_now=True)
         elif self.path == "/action/approve_ai" and endpoint:
             db_execute("INSERT OR REPLACE INTO approved_ai (endpoint, approved_at) VALUES (?, ?)", (endpoint, time.time()), flush_now=True)
+        elif self.path == "/action/currency":
+            new_curr = params.get("currency", ["GBP"])[0].upper()
+            if new_curr in CURRENCY_RATES:
+                db_execute("INSERT OR REPLACE INTO system_state (key, value) VALUES ('currency', ?)", (new_curr,), flush_now=True)
         elif self.path == "/action/digest":
             report, total_savings, zombie_count, security_risks, _ = analyze_traffic()
             send_weekly_executive_digest(report, total_savings, zombie_count, security_risks)
@@ -1000,6 +1024,7 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
         self.send_header("Location", "/")
         self._send_security_headers()
         self.end_headers()
+
 
     def do_GET(self):
         if self.path == "/healthz":
@@ -1120,7 +1145,8 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
             self.wfile.write(output.getvalue().encode("utf-8"))
             return
 
-        # Interactive Search & Category Filtering
+        # Interactive Search & Category Filtering + Multi-Currency Display
+        curr_code, curr_sym, curr_rate = get_active_currency()
         active_filter = query_params.get("filter", ["all"])[0]
         search_q = query_params.get("q", [""])[0].strip().lower()
 
@@ -1143,7 +1169,7 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
             encoded_ep = urllib.parse.quote(i["endpoint"], safe="")
             safe_caller = html.escape(i["top_caller"])
             safe_cat = html.escape(i["category"])
-            waste_str = f"£{i['est_annual_waste']:,.2f}/yr" if i["est_annual_waste"] > 0 else "—"
+            waste_str = f"{fmt_currency(i['est_annual_waste'])}/yr" if i["est_annual_waste"] > 0 else "—"
             cap_val_str = f"{int(i['budget_cap_gbp'])}" if i["budget_cap_gbp"] else ""
             btn_action = "release" if i["is_quarantined"] else "block"
             btn_label = "Release" if i["is_quarantined"] else "Quarantine"
@@ -1168,7 +1194,7 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
                     <form method="POST" action="/action/cap" style="display:flex;gap:4px;margin:0;">
                         <input type="hidden" name="csrf" value="{csrf}">
                         <input type="hidden" name="endpoint" value="{safe_ep}">
-                        <input type="text" name="cap_gbp" value="{cap_val_str}" placeholder="£/mo" class="cap-input">
+                        <input type="text" name="cap_gbp" value="{cap_val_str}" placeholder="{curr_sym}/mo" class="cap-input">
                         <button type="submit" class="cap-btn">Set</button>
                     </form>
                 </td>
@@ -1204,6 +1230,13 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
             if SLACK_WEBHOOK_URL
             else ""
         )
+
+        currency_switcher_html = f"""<form method="POST" action="/action/currency" style="display:inline-flex;gap:4px;margin:0;">
+            <input type="hidden" name="csrf" value="{csrf}">
+            <button type="submit" name="currency" value="GBP" class="export-btn" style="cursor:pointer;{'border-color:#58a6ff;color:#fff;' if curr_code=='GBP' else ''}">£ GBP</button>
+            <button type="submit" name="currency" value="USD" class="export-btn" style="cursor:pointer;{'border-color:#58a6ff;color:#fff;' if curr_code=='USD' else ''}">$ USD</button>
+            <button type="submit" name="currency" value="EUR" class="export-btn" style="cursor:pointer;{'border-color:#58a6ff;color:#fff;' if curr_code=='EUR' else ''}">€ EUR</button>
+        </form>"""
 
         html_page = f"""<!DOCTYPE html>
 <html lang="en">
@@ -1254,9 +1287,10 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
     <div class="header">
         <div>
             <div class="title">GhostLink {html.escape(LICENSE_INFO['tier'])}</div>
-            <div class="subtitle">Licensed to: <strong>{html.escape(LICENSE_INFO['org'])}</strong> (Valid until {exp_str}) • Storage: <strong>{DB_KEY_MODE}</strong> • {enterprise_badge}</div>
+            <div class="subtitle">Licensed to: <strong>{html.escape(LICENSE_INFO['org'])}</strong> (Valid until {exp_str}) • Currency: <strong>{curr_code}</strong> • {enterprise_badge}</div>
         </div>
         <div class="export-bar">
+            {currency_switcher_html}
             {digest_btn}
             {metrics_btn}
             <a href="/api/export.csv" class="export-btn">Export CSV Report</a>
@@ -1264,7 +1298,7 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
         </div>
     </div>
     <div class="grid">
-        <div class="card"><div class="card-label">Est. Annual Recoverable Waste</div><div class="card-val green">£{total_savings:,.2f}</div></div>
+        <div class="card"><div class="card-label">Est. Annual Recoverable Waste</div><div class="card-val green">{fmt_currency(total_savings)}</div></div>
         <div class="card"><div class="card-label">Governance &amp; Waste Issues</div><div class="card-val">{zombie_count}</div></div>
         <div class="card"><div class="card-label">Unencrypted Security Risks</div><div class="card-val red">{security_risks}</div></div>
     </div>
@@ -1292,6 +1326,7 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
         self._send_security_headers()
         self.end_headers()
         self.wfile.write(html_page.encode("utf-8"))
+
 
     def log_message(self, format, *args):
         pass
