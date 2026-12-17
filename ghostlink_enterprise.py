@@ -120,6 +120,22 @@ UK_EU_REGION_MARKERS = (
     "europe-west1", "europe-west2", "europe-west3", "europe-west4", "europe-north1",
     "uksouth", "ukwest", "westeurope", "northeurope", ".eu.", ".uk."
 )
+MODEL_PRICING_GBP_PER_1M = {
+    "gpt-4o": (1.97, 7.87),
+    "gpt-4o-mini": (0.12, 0.47),
+    "o1": (11.80, 47.20),
+    "o1-mini": (0.87, 3.46),
+    "o3-mini": (0.87, 3.46),
+    "claude-3-5-sonnet": (2.36, 11.80),
+    "claude-3-7-sonnet": (2.36, 11.80),
+    "claude-3-opus": (11.80, 59.00),
+    "claude-3-haiku": (0.20, 0.98),
+    "gemini-2.5-pro": (0.98, 7.87),
+    "gemini-2.5-flash": (0.06, 0.24),
+    "deepseek-chat": (0.21, 0.87),
+    "deepseek-reasoner": (0.43, 1.72),
+}   
+_SAFE_MODEL_RE = re.compile(r"^[a-zA-Z0-9._:-]{1,64}$")
 
 CURRENCY_RATES = {
     "GBP": ("£", 1.0),
@@ -219,6 +235,17 @@ def init_db():
                 key TEXT PRIMARY KEY, value TEXT
             )
         """)
+        for col_def in (
+            "model_name TEXT DEFAULT ''",
+            "prompt_tokens INTEGER DEFAULT 0",
+            "completion_tokens INTEGER DEFAULT 0",
+            "exact_cost_gbp REAL DEFAULT 0.0",
+        ):
+            try:
+                c.execute(f"ALTER TABLE traffic_log ADD COLUMN {col_def}")
+            except sqlite3.OperationalError:
+                pass
+            
         _DB_CONN.commit()
         _save_encrypted_db_locked()
 
@@ -356,15 +383,17 @@ def classify_endpoint_economics(endpoint: str, total_calls: int, total_bytes: in
     return total_annual, round(total_annual / 12.0, 2), category
 def generate_remediation_snippet(endpoint: str, caller: str, category: str, diagnosis: str) -> tuple:
     parsed = urllib.parse.urlparse(endpoint if "://" in endpoint else f"https://{endpoint}")
-    host = parsed.hostname or endpoint
-    clean_workload = caller.split(" ").pop(0)
+    raw_host = parsed.hostname or endpoint
+    host = raw_host if _SAFE_HOST_RE.match(raw_host) else "invalid-host.local"
+    clean_workload = re.sub(r"[^a-zA-Z0-9-]", "-", caller.split(" ").pop(0)).strip("-")[:24] or "target-pod"
+    is_node = "(Node.js)" in caller
 
     if "amazonaws.com" in host.lower():
         svc_hint = "s3" if "s3" in host.lower() else ("dynamodb" if "dynamodb" in host.lower() else "execute-api")
         ep_type = "Gateway" if svc_hint in ("s3", "dynamodb") else "Interface"
         title = f"Terraform Fix: Eliminate AWS NAT Gateway Egress Fees ({host})"
         code = (
-            f"# Add an AWS VPC Endpoint so '{clean_workload}' reaches {host} privately\n"
+            f"# 1. Terraform: Route '{clean_workload}' to {host} privately via AWS VPC Endpoint\n"
             f'resource "aws_vpc_endpoint" "ghostlink_{svc_hint}_fix" {{\n'
             f"  vpc_id            = var.vpc_id\n"
             f'  service_name      = "com.amazonaws.${{var.aws_region}}.{svc_hint}"\n'
@@ -379,50 +408,70 @@ def generate_remediation_snippet(endpoint: str, caller: str, category: str, diag
         return title, code
 
     if "AI / LLM" in category:
-        title = f"Sovereign UK/EU AI & Agent Loop Guardrail ({host})"
+        title = f"Surgical AI Loop & Sovereign Residency Fix ({host})"
+        runtime_snippet = (
+            f"// 2. Node.js Runtime Fix: Hard 15s timeout & max 2 retries (prevents infinite agent loops)\n"
+            f"const res = await fetch('https://{host}/v1/chat/completions', {{\n"
+            f"  method: 'POST',\n"
+            f"  signal: AbortSignal.timeout(15000),\n"
+            f"  headers: {{ 'Authorization': `Bearer ${{process.env.AI_API_KEY}}`, 'Content-Type': 'application/json' }},\n"
+            f"  body: JSON.stringify(payload)\n"
+            f"}});"
+            if is_node
+            else
+            f"# 2. Python Runtime Fix: Hard 15s timeout & max 2 retries (prevents infinite agent loops)\n"
+            f"from tenacity import retry, stop_after_attempt, wait_exponential\n\n"
+            f"@retry(stop=stop_after_attempt(2), wait=wait_exponential(multiplier=1, min=1, max=4), reraise=True)\n"
+            f"def call_llm_safely(client, payload):\n"
+            f"    return client.post('https://{host}/v1/chat/completions', json=payload, timeout=15.0)"
+        )
         code = (
-            f"# Route '{clean_workload}' to UK/EU Sovereign AI endpoints (e.g., eu-west-2 / europe-west1)\n"
-            f"# and restrict unapproved non-EU AI egress via Kubernetes NetworkPolicy:\n"
-            f"apiVersion: networking.k8s.io/v1\n"
-            f"kind: NetworkPolicy\n"
+            f"# 1. Kubernetes / Cilium eBPF Policy: Allow ONLY UK/EU Sovereign AI endpoints for '{clean_workload}'\n"
+            f"apiVersion: cilium.io/v2\n"
+            f"kind: CiliumNetworkPolicy\n"
             f"metadata:\n"
-            f"  name: sovereign-ai-guard-{clean_workload[:20]}\n"
+            f"  name: sovereign-ai-fqdn-guard-{clean_workload}\n"
             f"spec:\n"
-            f"  podSelector:\n"
+            f"  endpointSelector:\n"
             f"    matchLabels:\n"
             f"      app: {clean_workload}\n"
-            f"  policyTypes:\n"
-            f"    - Egress\n"
             f"  egress:\n"
-            f"    - to:\n"
-            f"        - namespaceSelector: {{}}\n"
-            f"      ports:\n"
-            f"        - protocol: UDP\n"
-            f"          port: 53"
+            f"    - toEndpoints:\n"
+            f"        - matchLabels:\n"
+            f"            k8s:io.kubernetes.pod.namespace: kube-system\n"
+            f"            k8s:k8s-app: kube-dns\n"
+            f"      toPorts:\n"
+            f"        - ports:\n"
+            f"            - port: '53'\n"
+            f"              protocol: ANY\n"
+            f"          rules:\n"
+            f"            dns:\n"
+            f"              - matchPattern: '*'\n"
+            f"    - toFQDNs:\n"
+            f"        - matchName: 'https://openai.com'\n"
+            f"        - matchPattern: '*.eu-west-2.amazonaws.com'\n"
+            f"        - matchPattern: 'https://googleapis.com'\n\n"
+            f"{runtime_snippet}"
         )
         return title, code
 
-    title = f"Kubernetes NetworkPolicy: Block Egress ({host})"
+    title = f"Surgical Domain Quarantine & Circuit Breaker ({host})"
     code = (
-        f"# Apply this Kubernetes NetworkPolicy to block '{clean_workload}' from calling {host}\n"
-        f"apiVersion: networking.k8s.io/v1\n"
-        f"kind: NetworkPolicy\n"
+        f"# 1. Cilium eBPF Policy: Block '{host}' while keeping all other egress open for '{clean_workload}'\n"
+        f"apiVersion: cilium.io/v2\n"
+        f"kind: CiliumNetworkPolicy\n"
         f"metadata:\n"
-        f"  name: block-egress-{clean_workload[:24]}\n"
+        f"  name: deny-fqdn-{clean_workload}\n"
         f"spec:\n"
-        f"  podSelector:\n"
+        f"  endpointSelector:\n"
         f"    matchLabels:\n"
         f"      app: {clean_workload}\n"
-        f"  policyTypes:\n"
-        f"    - Egress\n"
-        f"  egress:\n"
-        f"    - to:\n"
-        f"        - namespaceSelector: {{}}\n"
-        f"      ports:\n"
-        f"        - protocol: UDP\n"
-        f"          port: 53\n"
-        f"        - protocol: TCP\n"
-        f"          port: 53"
+        f"  egressDeny:\n"
+        f"    - toFQDNs:\n"
+        f"        - matchName: '{host}'\n\n"
+        f"# 2. Immediate Zero-Downtime Alternative:\n"
+        f"# Click 'Quarantine' on the GhostLink Dashboard to immediately intercept '{host}'\n"
+        f"# and return HTTP 451 / local 200 OK stubs without redeploying your pods."
     )
     return title, code
 
@@ -599,17 +648,71 @@ def send_weekly_executive_digest(report: list, total_savings: float, zombie_coun
     }
     return post_slack_payload(message)
 
-def log_request(endpoint, method, caller, status_code, body_bytes, latency_ms: int = 0):
+_AI_PATH_MARKERS = ("/v1/chat/completions", "/v1/completions", "/v1/messages", "/v1/embeddings", "/generatecontent")
+
+def is_ai_endpoint(endpoint: str) -> bool:
+    ep = endpoint.lower()
+    return any(k in ep for k in AI_VENDOR_KEYWORDS) or any(p in ep for p in _AI_PATH_MARKERS)
+
+def extract_ai_token_usage(endpoint: str, resp_bytes: bytes) -> tuple:
+    """Safely extracts model name and token counts from AI JSON responses without storing prompt/completion text."""
+    if not is_ai_endpoint(endpoint):
+        return "", 0, 0, 0.0
+    if not resp_bytes or len(resp_bytes) > MAX_MITM_SAMPLE_BYTES:
+        return "", 0, 0, 0.0
+    try:
+        idx = resp_bytes.find(b"{")
+        if idx == -1:
+            return "", 0, 0, 0.0
+        data = json.loads(resp_bytes[idx:].decode("utf-8", errors="ignore"))
+        if not isinstance(data, dict):
+            return "", 0, 0, 0.0
+
+        raw_model = str(data.get("model", "")).strip()
+        model = raw_model if _SAFE_MODEL_RE.match(raw_model) else ""
+
+        usage = data.get("usage") or data.get("usageMetadata") or {}
+        if not isinstance(usage, dict):
+            return model, 0, 0, 0.0
+
+        p_tok = int(usage.get("prompt_tokens") or usage.get("input_tokens") or usage.get("promptTokenCount") or 0)
+        c_tok = int(usage.get("completion_tokens") or usage.get("output_tokens") or usage.get("candidatesTokenCount") or 0)
+        p_tok = max(0, min(p_tok, 10_000_000))
+        c_tok = max(0, min(c_tok, 10_000_000))
+
+        if p_tok == 0 and c_tok == 0:
+            return model, 0, 0, 0.0
+
+        in_rate, out_rate = (1.97, 7.87)
+        m_low = model.lower()
+        for prefix, rates in MODEL_PRICING_GBP_PER_1M.items():
+            if prefix in m_low:
+                in_rate, out_rate = rates
+                break
+
+        cost_gbp = ((p_tok / 1_000_000.0) * in_rate) + ((c_tok / 1_000_000.0) * out_rate)
+        return model, p_tok, c_tok, round(cost_gbp, 6)
+    except Exception:
+        return "", 0, 0, 0.0
+
+def log_request(endpoint, method, caller, status_code, body_bytes, latency_ms: int = 0, resp_bytes: bytes = b""):
     payload_hash = hashlib.sha256(body_bytes).hexdigest()[:12]
+    token_source = resp_bytes if resp_bytes else body_bytes
+    model_name, p_tok, c_tok, exact_cost = extract_ai_token_usage(endpoint, token_source)
     db_execute(
         """INSERT INTO traffic_log 
-           (endpoint, method, caller, status_code, payload_hash, bytes_transferred, latency_ms, timestamp) 
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-        (endpoint, method, caller, status_code, payload_hash, len(body_bytes), int(latency_ms), time.time()),
+           (endpoint, method, caller, status_code, payload_hash, bytes_transferred, latency_ms, timestamp, model_name, prompt_tokens, completion_tokens, exact_cost_gbp) 
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (endpoint, method, caller, status_code, payload_hash, len(body_bytes), int(latency_ms), time.time(), model_name, p_tok, c_tok, exact_cost),
     )
+    if AUTO_QUARANTINE_ACTIVE and status_code != 451 and detect_ai_agent_retry_loop(endpoint):
+        parsed_ep = urllib.parse.urlparse(endpoint if "://" in endpoint else f"https://{endpoint}")
+        host_only = f"https://{parsed_ep.hostname}:{parsed_ep.port or 443}" if parsed_ep.hostname else endpoint
+        set_quarantine(host_only, active=True, mode="AILOOP")
+
 
 def detect_ai_agent_retry_loop(endpoint: str) -> bool:
-    if not any(k in endpoint.lower() for k in AI_VENDOR_KEYWORDS):
+    if not is_ai_endpoint(endpoint):
         return False
     cutoff = time.time() - 60.0
     rows = db_execute(
@@ -639,17 +742,33 @@ def get_mitm_ssl_context(hostname: str) -> ssl.SSLContext:
         leaf_key = ec.generate_private_key(ec.SECP256R1())
         subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, hostname)])
         now = datetime.now(timezone.utc)
-        leaf_cert = (
+
+        try:
+            san_entry = x509.IPAddress(ipaddress.ip_address(hostname))
+        except ValueError:
+            san_entry = x509.DNSName(hostname)
+
+        builder = (
             x509.CertificateBuilder()
             .subject_name(subject)
             .issuer_name(_MITM_CA_CERT.subject)
             .public_key(leaf_key.public_key())
             .serial_number(x509.random_serial_number())
             .not_valid_before(now - timedelta(minutes=5))
-            .not_valid_after(now + timedelta(days=7))
-            .add_extension(x509.SubjectAlternativeName([x509.DNSName(hostname)]), critical=False)
-            .sign(_MITM_CA_KEY, hashes.SHA256())
+            .not_valid_after(now + timedelta(hours=24))
+            .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+            .add_extension(x509.SubjectAlternativeName([san_entry]), critical=False)
+            .add_extension(x509.SubjectKeyIdentifier.from_public_key(leaf_key.public_key()), critical=False)
         )
+        try:
+            builder = builder.add_extension(
+                x509.AuthorityKeyIdentifier.from_issuer_public_key(_MITM_CA_CERT.public_key()),
+                critical=False,
+            )
+        except Exception:
+            pass
+
+        leaf_cert = builder.sign(_MITM_CA_KEY, hashes.SHA256())
 
         fd, tmp_cert = tempfile.mkstemp(prefix="gl_leaf_", suffix=".pem")
         try:
@@ -673,72 +792,201 @@ def get_mitm_ssl_context(hostname: str) -> ssl.SSLContext:
         _MITM_CERT_CACHE[hostname] = ctx
         return ctx
 
-def relay_mitm_https_stream(raw_client_sock: socket.socket, host: str, pinned_ip: str, port: int, caller: str, t0: float):
-    """Terminates TLS locally via customer CA, verifies upstream TLS, and streams Layer-7 HTTP with 64KB memory cap."""
-    client_tls = None
-    up_sock = None
-    try:
-        client_tls = get_mitm_ssl_context(host).wrap_socket(raw_client_sock, server_side=True)
-        client_tls.settimeout(15)
-        raw_req = client_tls.recv(MAX_MITM_SAMPLE_BYTES)
-        if not raw_req:
+def _recv_exact_bytes(sock: ssl.SSLSocket, num_bytes: int, initial_buf: bytearray, sample_buf: bytearray):
+    remaining = num_bytes
+    while remaining > 0:
+        if initial_buf:
+            take = min(len(initial_buf), remaining)
+            chunk = bytes(initial_buf[:take])
+            del initial_buf[:take]
+        else:
+            chunk = sock.recv(min(8192, remaining))
+            if not chunk:
+                break
+        remaining -= len(chunk)
+        if len(sample_buf) in range(0, MAX_MITM_SAMPLE_BYTES):
+            sample_buf.extend(chunk[:MAX_MITM_SAMPLE_BYTES - len(sample_buf)])
+        yield chunk
+
+def _stream_chunked_http(src_sock: ssl.SSLSocket, dst_sock: ssl.SSLSocket, initial_buf: bytearray, sample_buf: bytearray):
+    """Forwards HTTP/1.1 Transfer-Encoding: chunked bodies until the terminating 0\\r\\n\\r\\n marker."""
+    while True:
+        while b"\r\n" not in initial_buf:
+            more = src_sock.recv(4096)
+            if not more:
+                return
+            initial_buf.extend(more)
+        line_end = initial_buf.find(b"\r\n")
+        size_line = bytes(initial_buf[:line_end + 2])
+        del initial_buf[:line_end + 2]
+        dst_sock.sendall(size_line)
+
+        chunk_hex = size_line.split(b";", 1)[0].strip()
+        try:
+            chunk_size = int(chunk_hex, 16)
+        except ValueError:
             return
 
-        req_line, _, rest = raw_req.partition(b"\r\n")
-        parts = req_line.decode("latin1", errors="ignore").split(" ")
-        m_method = parts[0] if len(parts) >= 2 else "POST"
-        m_path = parts[1] if len(parts) >= 2 else "/"
-        hdr_bytes, sep, req_body_sample = rest.partition(b"\r\n\r\n")
-        clean_hdrs = []
-        for hline in hdr_bytes.split(b"\r\n"):
-         low = hline.lower()
-         if low.startswith(b"host:"):
-             inner_host = hline.split(b":", 1)[1].strip().decode("latin1", errors="ignore").split(":")[0]
-             if inner_host and inner_host.lower() != host.lower():
-                 return
-         if not low.startswith(b"connection:") and not low.startswith(b"proxy-connection:"):
-             clean_hdrs.append(hline)
-        clean_hdrs.append(b"Connection: close")
-        raw_req = req_line + b"\r\n" + b"\r\n".join(clean_hdrs) + sep + req_body_sample
+        if chunk_size == 0:
+            # Forward trailing headers and final \r\n
+            while b"\r\n" not in initial_buf:
+                more = src_sock.recv(1024)
+                if not more:
+                    break
+                initial_buf.extend(more)
+            crlf_idx = initial_buf.find(b"\r\n")
+            if crlf_idx != -1:
+                trailer = bytes(initial_buf[:crlf_idx + 2])
+                del initial_buf[:crlf_idx + 2]
+                dst_sock.sendall(trailer)
+            return
 
-        up_ctx = ssl.create_default_context()
+        for data_chunk in _recv_exact_bytes(src_sock, chunk_size + 2, initial_buf, sample_buf):
+            dst_sock.sendall(data_chunk)
+
+def relay_mitm_https_stream(raw_client_sock: socket.socket, host: str, pinned_ip: str, port: int, caller: str, t0: float):
+    """Terminates TLS locally via customer CA, verifies upstream TLS, and supports multi-request HTTP/1.1 Keep-Alive."""
+    client_tls = None
+    up_sock = None
+    client_buf = bytearray()
+    up_buf = bytearray()
+    host_label = f"https://{host}:{port}"
+
+    try:
+        client_tls = get_mitm_ssl_context(host).wrap_socket(raw_client_sock, server_side=True)
+        client_tls.settimeout(20)
+
+        custom_up_ca = os.environ.get("GHOSTLINK_UPSTREAM_CA_BUNDLE", "")
+        up_ctx = ssl.create_default_context(cafile=custom_up_ca if custom_up_ca else None)
         up_ctx.minimum_version = ssl.TLSVersion.TLSv1_2
         raw_up = socket.create_connection((pinned_ip, port), timeout=10)
         up_sock = up_ctx.wrap_socket(raw_up, server_hostname=host)
         up_sock.settimeout(30)
-        up_sock.sendall(raw_req)
 
-        # Forward any remaining request body chunks if larger than initial recv
         while True:
-            r, _, _ = select.select([client_tls], [], [], 0.05)
-            if not r:
-                break
-            more_req = client_tls.recv(8192)
-            if not more_req:
-                break
-            up_sock.sendall(more_req)
+            req_t0 = time.monotonic()
+            while b"\r\n\r\n" not in client_buf:
+                if len(client_buf) > 65536:
+                    return
+                more = client_tls.recv(8192)
+                if not more:
+                    return
+                client_buf.extend(more)
 
-        resp_sample = bytearray()
-        total_resp_bytes = 0
-        while True:
-            chunk = up_sock.recv(8192)
-            if not chunk:
-                break
-            total_resp_bytes += len(chunk)
-            if len(resp_sample) in range(0, MAX_MITM_SAMPLE_BYTES):
-                resp_sample.extend(chunk[:MAX_MITM_SAMPLE_BYTES - len(resp_sample)])
-            client_tls.sendall(chunk)
+            hdr_end = client_buf.find(b"\r\n\r\n")
+            raw_hdr_block = bytes(client_buf[:hdr_end + 4])
+            del client_buf[:hdr_end + 4]
 
-        status_line = bytes(resp_sample).split(b"\r\n", 1)[0].decode("latin1", errors="ignore")
-        st_parts = status_line.split(" ")
-        real_status = int(st_parts[1]) if len(st_parts) >= 2 and st_parts[1].isdigit() else 200
-        _, _, resp_body_sample = bytes(resp_sample).partition(b"\r\n\r\n")
-        elapsed_ms = int((time.monotonic() - t0) * 1000)
-        safe_path = m_path[:120] if m_path.startswith("/") else "/"
-        log_request(f"https://{host}{safe_path}", m_method, caller, real_status, req_body_sample + resp_body_sample, elapsed_ms)
+            req_line, _, hdr_bytes = raw_hdr_block[:-4].partition(b"\r\n")
+            parts = req_line.decode("latin1", errors="ignore").split(" ")
+            m_method = parts[0] if len(parts) >= 2 else "POST"
+            m_path = parts[1] if len(parts) >= 2 else "/"
+            safe_path = m_path[:120] if m_path.startswith("/") else "/"
+            full_endpoint = f"https://{host}{safe_path}" if port == 443 else f"https://{host}:{port}{safe_path}"
+
+            if is_quarantined(host_label) or is_quarantined(full_endpoint):
+                stub = b'{"error":{"message":"Blocked by GhostLink FinOps/AI Circuit Breaker","type":"ghostlink_quarantined"}}'
+                resp_hdr = (
+                    b"HTTP/1.1 451 Unavailable For Legal Reasons\r\n"
+                    b"Content-Type: application/json\r\n"
+                    b"Connection: close\r\n"
+                    + f"Content-Length: {len(stub)}\r\n\r\n".encode("ascii")
+                )
+                client_tls.sendall(resp_hdr + stub)
+                log_request(full_endpoint, m_method, caller, real_status, bytes(req_sample) + bytes(resp_sample), elapsed_ms, resp_bytes=bytes(resp_sample))
+                return
+
+            req_content_len = 0
+            req_chunked = False
+            client_wants_close = False
+            for hline in hdr_bytes.split(b"\r\n"):
+                low = hline.lower()
+                if low.startswith(b"host:"):
+                    inner_host = hline.split(b":", 1)[1].strip().decode("latin1", errors="ignore").split(":")[0]
+                    if inner_host and inner_host.lower() != host.lower():
+                        return
+                elif low.startswith(b"content-length:"):
+                    try:
+                        req_content_len = max(0, int(hline.split(b":", 1)[1].strip()))
+                    except ValueError:
+                        return
+                elif low.startswith(b"transfer-encoding:") and b"chunked" in low:
+                    req_chunked = True
+                elif low.startswith(b"connection:") and b"close" in low:
+                    client_wants_close = True
+
+            if req_content_len > MAX_BODY_BYTES:
+                return
+
+            up_sock.sendall(raw_hdr_block)
+            req_sample = bytearray()
+            if req_chunked:
+                _stream_chunked_http(client_tls, up_sock, client_buf, req_sample)
+            elif req_content_len > 0:
+                for chunk in _recv_exact_bytes(client_tls, req_content_len, client_buf, req_sample):
+                    up_sock.sendall(chunk)
+
+            # Read upstream HTTP response headers
+            while b"\r\n\r\n" not in up_buf:
+                if len(up_buf) > 65536:
+                    return
+                more = up_sock.recv(8192)
+                if not more:
+                    return
+                up_buf.extend(more)
+
+            resp_hdr_end = up_buf.find(b"\r\n\r\n")
+            resp_hdr_block = bytes(up_buf[:resp_hdr_end + 4])
+            del up_buf[:resp_hdr_end + 4]
+            client_tls.sendall(resp_hdr_block)
+
+            status_line = resp_hdr_block.split(b"\r\n", 1)[0].decode("latin1", errors="ignore")
+            st_parts = status_line.split(" ")
+            real_status = int(st_parts[1]) if len(st_parts) >= 2 and st_parts[1].isdigit() else 200
+
+            resp_content_len = None
+            resp_chunked = False
+            server_wants_close = False
+            for hline in resp_hdr_block[:-4].split(b"\r\n")[1:]:
+                low = hline.lower()
+                if low.startswith(b"content-length:"):
+                    try:
+                        resp_content_len = max(0, int(hline.split(b":", 1)[1].strip()))
+                    except ValueError:
+                        pass
+                elif low.startswith(b"transfer-encoding:") and b"chunked" in low:
+                    resp_chunked = True
+                elif low.startswith(b"connection:") and b"close" in low:
+                    server_wants_close = True
+
+            resp_sample = bytearray()
+            if resp_chunked:
+                _stream_chunked_http(up_sock, client_tls, up_buf, resp_sample)
+            elif resp_content_len is not None:
+                for chunk in _recv_exact_bytes(up_sock, resp_content_len, up_buf, resp_sample):
+                    client_tls.sendall(chunk)
+            else:
+                while True:
+                    if up_buf:
+                        chunk = bytes(up_buf)
+                        up_buf.clear()
+                    else:
+                        chunk = up_sock.recv(8192)
+                        if not chunk:
+                            break
+                    if len(resp_sample) in range(0, MAX_MITM_SAMPLE_BYTES):
+                        resp_sample.extend(chunk[:MAX_MITM_SAMPLE_BYTES - len(resp_sample)])
+                    client_tls.sendall(chunk)
+                server_wants_close = True
+
+            elapsed_ms = int((time.monotonic() - req_t0) * 1000)
+            log_request(full_endpoint, m_method, caller, real_status, bytes(req_sample) + bytes(resp_sample), elapsed_ms, resp_bytes=bytes(resp_sample))
+
+            if client_wants_close or server_wants_close:
+                return
     except Exception as e:
         elapsed_ms = int((time.monotonic() - t0) * 1000)
-        log_request(f"https://{host}:{port}", "MITM_TLS", caller, 502, str(e).encode(), elapsed_ms)
+        log_request(host_label, "MITM_TLS", caller, 502, str(e).encode(), elapsed_ms)
     finally:
         if up_sock:
             try:
@@ -1066,7 +1314,11 @@ def analyze_traffic():
             AVG(latency_ms) as avg_latency,
             MIN(timestamp) as first_seen,
             MAX(timestamp) as last_seen,
-            (SELECT caller FROM traffic_log t2 WHERE t2.endpoint = traffic_log.endpoint GROUP BY caller ORDER BY COUNT(*) DESC LIMIT 1) as top_caller
+            (SELECT caller FROM traffic_log t2 WHERE t2.endpoint = traffic_log.endpoint GROUP BY caller ORDER BY COUNT(*) DESC LIMIT 1) as top_caller,
+            SUM(prompt_tokens) as total_prompt_tokens,
+            SUM(completion_tokens) as total_completion_tokens,
+            SUM(exact_cost_gbp) as total_exact_cost_gbp,
+            MAX(model_name) as detected_model
         FROM traffic_log GROUP BY endpoint
         """,
         fetch="all",
@@ -1078,13 +1330,18 @@ def analyze_traffic():
     security_risks = 0
     total_calls_all = 0
 
-    for endpoint, total, unique_resp, errors, total_bytes, avg_latency, first_seen, last_seen, top_caller in rows:
+    for endpoint, total, unique_resp, errors, total_bytes, avg_latency, first_seen, last_seen, top_caller, sum_p_tok, sum_c_tok, sum_exact_gbp, detected_model in rows:
         total_calls_all += total
         caller_label = top_caller or "unknown-service"
         avg_ms = int(round(avg_latency or 0))
         avg_bytes = total_bytes / max(total, 1)
         elapsed_hours = max((last_seen - first_seen) / 3600.0, 1 / 60.0)
         est_annual_cost, est_monthly_cost, category = classify_endpoint_economics(endpoint, total, total_bytes, elapsed_hours)
+
+        total_tokens = int((sum_p_tok or 0) + (sum_c_tok or 0))
+        if (sum_exact_gbp or 0.0) > 0:
+            est_monthly_cost = round((float(sum_exact_gbp) / elapsed_hours) * HOURS_PER_MONTH, 2)
+            est_annual_cost = round(est_monthly_cost * 12.0, 2)
 
         parsed_ep = urllib.parse.urlparse(endpoint if "://" in endpoint else f"https://{endpoint}")
         host_only = f"https://{parsed_ep.hostname}:443" if parsed_ep.hostname else endpoint
@@ -1161,6 +1418,8 @@ def analyze_traffic():
             "endpoint": endpoint,
             "top_caller": caller_label,
             "category": category,
+            "detected_model": detected_model or "",
+            "total_tokens": total_tokens,
             "total_calls": total,
             "avg_ms": avg_ms,
             "data_kb": round(total_bytes / 1024, 2),
@@ -1422,6 +1681,7 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
             safe_caller = html.escape(i["top_caller"])
             safe_cat = html.escape(i["category"])
             safe_diag = html.escape(i["diagnosis"])
+            token_tag = f" | {html.escape(i['detected_model'])} ({i['total_tokens']:,} tok)" if i.get("total_tokens", 0) > 0 else ""
             waste_str = f"{fmt_currency(i['est_annual_waste'])}/yr" if i["est_annual_waste"] > 0 else "-"
             cap_val_str = f"{int(i['budget_cap_gbp'])}" if i["budget_cap_gbp"] else ""
             btn_action = "release" if i["is_quarantined"] else "block"
@@ -1461,7 +1721,8 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
             rows_list.append(
                 tag(
                     "tr", "",
-                    tag("td", "class='mono'", safe_ep + tag("div", "style='font-size:11px;color:#8b949e;margin-top:2px;'", f"{safe_cat} | {i['avg_ms']}ms avg"))
+                    tag("td", "class='mono'", safe_ep + tag("div", "style='font-size:11px;color:#8b949e;margin-top:2px;'", tag("td", "class='mono'", safe_ep + tag("div", "style='font-size:11px;color:#8b949e;margin-top:2px;'", f"{safe_cat}{token_tag} | {i['avg_ms']}ms avg"))
+))
                     + tag("td", "", tag("span", "class='caller-tag'", safe_caller))
                     + tag("td", "", str(i["total_calls"]))
                     + tag("td", "class='waste'", waste_str)
