@@ -1,4 +1,5 @@
 import base64
+import collections
 import csv
 import hashlib
 import hmac
@@ -16,18 +17,21 @@ import sqlite3
 import ssl
 import struct
 import sys
+import tempfile
 import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
+from cryptography.x509.oid import NameOID
 
 # --- PASTE YOUR GENERATED PUBLIC KEY BELOW (KEEP THE TRIPLE QUOTES) ---
 VENDOR_PUBLIC_KEY_PEM = b"""-----BEGIN PUBLIC KEY-----
@@ -63,11 +67,24 @@ TLS_KEY_FILE = os.environ.get("GHOSTLINK_TLS_KEY", "")
 MTLS_CA_FILE = os.environ.get("GHOSTLINK_MTLS_CA_CERT", "")
 TLS_ENABLED = bool(TLS_CERT_FILE and TLS_KEY_FILE)
 
+MITM_CA_CERT_FILE = os.environ.get("GHOSTLINK_MITM_CA_CERT", "")
+MITM_CA_KEY_FILE = os.environ.get("GHOSTLINK_MITM_CA_KEY", "")
+MITM_ENABLED = bool(MITM_CA_CERT_FILE and MITM_CA_KEY_FILE)
+_MITM_CERT_CACHE = collections.OrderedDict()
+_MITM_MAX_CACHED_CERTS = 256
+_MITM_CERT_LOCK = threading.Lock()
+
+if MITM_ENABLED:
+    with open(MITM_CA_CERT_FILE, "rb") as _f:
+        _MITM_CA_CERT = x509.load_pem_x509_certificate(_f.read())
+    with open(MITM_CA_KEY_FILE, "rb") as _f:
+        _MITM_CA_KEY = serialization.load_pem_private_key(_f.read(), password=None)
+
 _ALLOWED_SLACK_HOST = ".".join(["hooks", "slack", "com"])
 _RAW_SLACK_WEBHOOK = os.environ.get("GHOSTLINK_SLACK_WEBHOOK", "").strip()
 _SLACK_PARSED = urllib.parse.urlparse(_RAW_SLACK_WEBHOOK)
 if _RAW_SLACK_WEBHOOK and (_SLACK_PARSED.scheme != "https" or _SLACK_PARSED.netloc != _ALLOWED_SLACK_HOST):
-    print("[FATAL] Security Violation: GHOSTLINK_SLACK_WEBHOOK must use https on https://slack.com")
+    print("[FATAL] Security Violation: GHOSTLINK_SLACK_WEBHOOK must use https on " + _ALLOWED_SLACK_HOST)
     sys.exit(1)
 SLACK_WEBHOOK_URL = _RAW_SLACK_WEBHOOK
 
@@ -90,6 +107,7 @@ AUTO_QUARANTINE_MIN_CALLS = int(os.environ.get("GHOSTLINK_AUTO_QUARANTINE_MIN_CA
 SLOW_SLA_THRESHOLD_MS = int(os.environ.get("GHOSTLINK_SLOW_SLA_MS", 2000))
 
 MAX_BODY_BYTES = 10 * 1024 * 1024
+MAX_MITM_SAMPLE_BYTES = 65536
 MAX_URL_LENGTH = 2048
 MAX_AUTH_FAILURES = 5
 LOCKOUT_SECONDS = 300
@@ -159,6 +177,7 @@ def _load_encrypted_db_bytes():
     except Exception as e:
         security_audit_log("DB_DECRYPT_WARNING", f"Could not decrypt existing DB (starting fresh): {e}")
         return None
+
 def init_db():
     global _DB_CONN
     with _DB_LOCK:
@@ -279,7 +298,7 @@ def clear_auth_failures(client_ip: str):
 
 def validate_license(key: str) -> dict:
     if not key or not key.startswith("GL-") or "." not in key:
-        print("[FATAL] Missing or malformed GHOSTLINK_LICENSE_KEY. Contact sales@ghostlink.io.")
+        print("[FATAL] Missing or malformed GHOSTLINK_LICENSE_KEY.")
         sys.exit(1)
 
     try:
@@ -398,7 +417,7 @@ def generate_remediation_snippet(endpoint: str, caller: str, category: str, diag
         f"    - Egress\n"
         f"  egress:\n"
         f"    - to:\n"
-            f"        - namespaceSelector: {{}}\n"
+        f"        - namespaceSelector: {{}}\n"
         f"      ports:\n"
         f"        - protocol: UDP\n"
         f"          port: 53\n"
@@ -448,7 +467,7 @@ class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
 _SAFE_URL_OPENER = urllib.request.build_opener(_NoRedirectHandler)
 
 def resolve_and_validate_target(hostname: str) -> str:
-    if not hostname or not _SAFE_HOST_RE.match(hostname):
+    if not hostname or "*" in hostname or not _SAFE_HOST_RE.match(hostname):
         return ""
     if ALLOW_PRIVATE_TARGETS:
         return hostname
@@ -468,8 +487,7 @@ def resolve_and_validate_target(hostname: str) -> str:
         return ""
     except Exception:
         return ""
-
-
+    
 def is_quarantined(endpoint: str) -> bool:
     return db_execute("SELECT 1 FROM quarantined_endpoints WHERE endpoint = ?", (endpoint,), fetch="one") is not None
 
@@ -596,14 +614,14 @@ def detect_ai_agent_retry_loop(endpoint: str) -> bool:
     cutoff = time.time() - 60.0
     rows = db_execute(
         "SELECT payload_hash, bytes_transferred FROM traffic_log WHERE endpoint = ? AND timestamp >= ? ORDER BY id ASC",
-            (endpoint, cutoff),
-                fetch="all",
-                )
-    if not rows or len(rows) < 6:
+        (endpoint, cutoff),
+        fetch="all",
+    )
+    if not rows or len(rows) in range(0, 6):
         return False
     hashes = [h for h, _ in rows]
     sizes = [s for _, s in rows]
-    if len(set(hashes)) <= 2:
+    if len(set(hashes)) in range(0, 3):
         return True
     recent_sizes = sizes[-5:]
     first_size = next(iter(recent_sizes), 0)
@@ -611,6 +629,117 @@ def detect_ai_agent_retry_loop(endpoint: str) -> bool:
     if all(a < b for a, b in zip(recent_sizes, recent_sizes[1:])) and last_size > first_size * 2:
         return True
     return False
+
+def get_mitm_ssl_context(hostname: str) -> ssl.SSLContext:
+    with _MITM_CERT_LOCK:
+        if hostname in _MITM_CERT_CACHE:
+            _MITM_CERT_CACHE.move_to_end(hostname)
+            return _MITM_CERT_CACHE[hostname]
+
+        leaf_key = ec.generate_private_key(ec.SECP256R1())
+        subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, hostname)])
+        now = datetime.now(timezone.utc)
+        leaf_cert = (
+            x509.CertificateBuilder()
+            .subject_name(subject)
+            .issuer_name(_MITM_CA_CERT.subject)
+            .public_key(leaf_key.public_key())
+            .serial_number(x509.random_serial_number())
+            .not_valid_before(now - timedelta(minutes=5))
+            .not_valid_after(now + timedelta(days=7))
+            .add_extension(x509.SubjectAlternativeName([x509.DNSName(hostname)]), critical=False)
+            .sign(_MITM_CA_KEY, hashes.SHA256())
+        )
+
+        fd, tmp_cert = tempfile.mkstemp(prefix="gl_leaf_", suffix=".pem")
+        try:
+            os.chmod(tmp_cert, 0o600)
+            with os.fdopen(fd, "wb") as f:
+                f.write(leaf_cert.public_bytes(serialization.Encoding.PEM))
+                f.write(leaf_key.private_bytes(
+                    serialization.Encoding.PEM,
+                    serialization.PrivateFormat.TraditionalOpenSSL,
+                    serialization.NoEncryption(),
+                ))
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+            ctx.load_cert_chain(certfile=tmp_cert)
+        finally:
+            if os.path.exists(tmp_cert):
+                os.remove(tmp_cert)
+
+        if len(_MITM_CERT_CACHE) >= _MITM_MAX_CACHED_CERTS:
+            _MITM_CERT_CACHE.popitem(last=False)
+        _MITM_CERT_CACHE[hostname] = ctx
+        return ctx
+
+def relay_mitm_https_stream(raw_client_sock: socket.socket, host: str, pinned_ip: str, port: int, caller: str, t0: float):
+    """Terminates TLS locally via customer CA, verifies upstream TLS, and streams Layer-7 HTTP with 64KB memory cap."""
+    client_tls = None
+    up_sock = None
+    try:
+        client_tls = get_mitm_ssl_context(host).wrap_socket(raw_client_sock, server_side=True)
+        client_tls.settimeout(15)
+        raw_req = client_tls.recv(MAX_MITM_SAMPLE_BYTES)
+        if not raw_req:
+            return
+
+        req_line, _, rest = raw_req.partition(b"\r\n")
+        parts = req_line.decode("latin1", errors="ignore").split(" ")
+        m_method = parts[0] if len(parts) >= 2 else "POST"
+        m_path = parts[1] if len(parts) >= 2 else "/"
+        _, _, req_body_sample = rest.partition(b"\r\n\r\n")
+
+        up_ctx = ssl.create_default_context()
+        up_ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        raw_up = socket.create_connection((pinned_ip, port), timeout=10)
+        up_sock = up_ctx.wrap_socket(raw_up, server_hostname=host)
+        up_sock.settimeout(30)
+        up_sock.sendall(raw_req)
+
+        # Forward any remaining request body chunks if larger than initial recv
+        while True:
+            r, _, _ = select.select([client_tls], [], [], 0.05)
+            if not r:
+                break
+            more_req = client_tls.recv(8192)
+            if not more_req:
+                break
+            up_sock.sendall(more_req)
+
+        resp_sample = bytearray()
+        total_resp_bytes = 0
+        while True:
+            chunk = up_sock.recv(8192)
+            if not chunk:
+                break
+            total_resp_bytes += len(chunk)
+            if len(resp_sample) in range(0, MAX_MITM_SAMPLE_BYTES):
+                resp_sample.extend(chunk[:MAX_MITM_SAMPLE_BYTES - len(resp_sample)])
+            client_tls.sendall(chunk)
+
+        status_line = bytes(resp_sample).split(b"\r\n", 1)[0].decode("latin1", errors="ignore")
+        st_parts = status_line.split(" ")
+        real_status = int(st_parts[1]) if len(st_parts) >= 2 and st_parts[1].isdigit() else 200
+        _, _, resp_body_sample = bytes(resp_sample).partition(b"\r\n\r\n")
+        elapsed_ms = int((time.monotonic() - t0) * 1000)
+        safe_path = m_path[:120] if m_path.startswith("/") else "/"
+        log_request(f"https://{host}{safe_path}", m_method, caller, real_status, req_body_sample + resp_body_sample, elapsed_ms)
+    except Exception as e:
+        elapsed_ms = int((time.monotonic() - t0) * 1000)
+        log_request(f"https://{host}:{port}", "MITM_TLS", caller, 502, str(e).encode(), elapsed_ms)
+    finally:
+        if up_sock:
+            try:
+                up_sock.close()
+            except Exception:
+                pass
+        if client_tls:
+            try:
+                client_tls.close()
+            except Exception:
+                pass
+
 def get_original_destination(sock: socket.socket):
     try:
         dst = sock.getsockopt(socket.SOL_IP, SO_ORIGINAL_DST, 16)
@@ -651,7 +780,7 @@ def handle_transparent_tls_client(client_sock: socket.socket, client_addr: tuple
     t0 = time.monotonic()
     try:
         orig_ip, orig_port = get_original_destination(client_sock)
-        first_chunk = client_sock.recv(4096)
+        first_chunk = client_sock.recv(4096, socket.MSG_PEEK if MITM_ENABLED else 0)
         if not first_chunk:
             return
 
@@ -671,8 +800,12 @@ def handle_transparent_tls_client(client_sock: socket.socket, client_addr: tuple
 
         pinned_ip = resolve_and_validate_target(connect_target)
         if not pinned_ip or (sni_host and not resolve_and_validate_target(sni_host)):
-         security_audit_log("SSRF_BLOCKED", f"Blocked transparent TLS to {target_label} ({connect_target})", client_ip)
-         return
+            security_audit_log("SSRF_BLOCKED", f"Blocked transparent TLS to {target_label} ({connect_target})", client_ip)
+            return
+
+        if MITM_ENABLED and sni_host and _SAFE_HOST_RE.match(sni_host):
+            relay_mitm_https_stream(client_sock, sni_host, pinned_ip, target_port, caller, t0)
+            return
 
         remote_sock = socket.create_connection((pinned_ip, target_port), timeout=10)
         remote_sock.sendall(first_chunk)
@@ -794,10 +927,14 @@ class GhostProxyHandler(BaseHTTPRequestHandler):
 
         t0 = time.monotonic()
         try:
-            remote_sock = socket.create_connection((pinned_ip, port), timeout=10)
             self.send_response(200, "Connection Established")
             self.end_headers()
 
+            if MITM_ENABLED and _SAFE_HOST_RE.match(host):
+                relay_mitm_https_stream(self.connection, host, pinned_ip, port, caller, t0)
+                return
+
+            remote_sock = socket.create_connection((pinned_ip, port), timeout=10)
             total_bytes = 0
             sockets = [self.connection, remote_sock]
             while True:
@@ -820,10 +957,9 @@ class GhostProxyHandler(BaseHTTPRequestHandler):
             elapsed_ms = int((time.monotonic() - t0) * 1000)
             log_request(target_label, "CONNECT", caller, 502, str(e).encode(), elapsed_ms)
             self.send_error(502, f"GhostLink Tunnel Error: {e}")
-
-    def _handle_http_proxy(self, method):
-        if not self._check_proxy_auth():
-            return
+        def _handle_http_proxy(self, method):
+            if not self._check_proxy_auth():
+                return
 
         if self.path.startswith("/"):
             host_hdr = self.headers.get("Host", "")
@@ -939,11 +1075,14 @@ def analyze_traffic():
         elapsed_hours = max((last_seen - first_seen) / 3600.0, 1 / 60.0)
         est_annual_cost, est_monthly_cost, category = classify_endpoint_economics(endpoint, total, total_bytes, elapsed_hours)
 
-        q_mode = quarantined_map.get(endpoint)
+        parsed_ep = urllib.parse.urlparse(endpoint if "://" in endpoint else f"https://{endpoint}")
+        host_only = f"https://{parsed_ep.hostname}:443" if parsed_ep.hostname else endpoint
+
+        q_mode = quarantined_map.get(endpoint) or quarantined_map.get(host_only)
         is_q = q_mode is not None
-        cap_val = budget_caps.get(endpoint)
+        cap_val = budget_caps.get(endpoint) or budget_caps.get(host_only)
         is_ai = category == "AI / LLM Inference"
-        is_shadow_ai = is_ai and (endpoint not in approved_ai)
+        is_shadow_ai = is_ai and (endpoint not in approved_ai) and (host_only not in approved_ai)
         is_residency_breach = sovereign_eu and is_non_eu_ai_endpoint(endpoint)
         is_ai_loop = detect_ai_agent_retry_loop(endpoint)
         is_silent_llm_degradation = is_ai and total >= 5 and errors == 0 and (avg_bytes in range(0, 120) or avg_ms >= 4500)
@@ -963,20 +1102,20 @@ def analyze_traffic():
             status, badge_class, is_waste = "DATA RESIDENCY VIOLATION (Non-UK/EU AI)", "danger", True
             security_risks += 1
             if AUTO_QUARANTINE_ACTIVE:
-                set_quarantine(endpoint, active=True, mode="RESIDENCY")
+                set_quarantine(host_only, active=True, mode="RESIDENCY")
                 is_q = True
         elif is_ai_loop:
             status, badge_class, is_waste = "AI AGENT RETRY / BLOAT LOOP DETECTED", "danger", True
             if AUTO_QUARANTINE_ACTIVE:
-                set_quarantine(endpoint, active=True, mode="AILOOP")
+                set_quarantine(host_only, active=True, mode="AILOOP")
                 is_q = True
         elif cap_val is not None and (est_monthly_cost * rate) > cap_val:
-            set_quarantine(endpoint, active=True, mode="BUDGET")
+            set_quarantine(host_only, active=True, mode="BUDGET")
             is_q = True
             status, badge_class, is_waste = f"BUDGET CAP TRIPPED (>{sym}{cap_val:,.0f}/mo)", "quarantined", True
         elif errors == total:
             status, badge_class, is_waste = "DEAD ZOMBIE (100% Failing)", "danger", True
-        elif total >= 3 and unique_resp == 1 and not endpoint.startswith("https://"):
+        elif total >= 3 and unique_resp == 1:
             status, badge_class, is_waste = "STALE ZOMBIE (Identical Loop)", "warning", True
         elif category == "AWS NAT Bypass" and total >= 10:
             status, badge_class, is_waste = "NAT EGRESS WASTE (Use VPC Endpoint)", "warning", True
@@ -991,7 +1130,7 @@ def analyze_traffic():
             status, badge_class = f"SLOW SLA DEGRADATION ({avg_ms}ms)", "warning"
 
         if AUTO_QUARANTINE_ACTIVE and not is_q and is_waste and total >= AUTO_QUARANTINE_MIN_CALLS and category not in ("AWS NAT Bypass", "AI / LLM Inference"):
-            set_quarantine(endpoint, active=True, mode="AUTO")
+            set_quarantine(host_only, active=True, mode="AUTO")
             is_q = True
             status = "AUTO-QUARANTINED (Enterprise Self-Healing)"
             badge_class = "quarantined"
@@ -1091,28 +1230,33 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
             return
 
         endpoint = params.get("endpoint", [""]).pop(0)
+        parsed_ep = urllib.parse.urlparse(endpoint if "://" in endpoint else f"https://{endpoint}")
+        target_key = f"https://{parsed_ep.hostname}:443" if (endpoint.startswith("https://") and parsed_ep.hostname) else endpoint
+
         if self.path == "/action/quarantine" and endpoint:
             action = params.get("action", [""]).pop(0)
-            set_quarantine(endpoint, active=(action == "block"), mode="MANUAL")
+            active = action == "block"
+            set_quarantine(target_key, active=active, mode="MANUAL")
+            if not active:
+                set_quarantine(endpoint, active=False, mode="MANUAL")
         elif self.path == "/action/cap" and endpoint:
-         raw_cap = params.get("cap_gbp", [""]).pop(0).strip()
-         try:
-             cap_val = float(raw_cap)
-             if math.isfinite(cap_val) and 0 < cap_val <= 10_000_000:
-                 db_execute("INSERT OR REPLACE INTO budget_caps (endpoint, monthly_cap_gbp) VALUES (?, ?)", (endpoint, cap_val), flush_now=True)
-                 security_audit_log("BUDGET_CAP_SET", f"Set monthly cap {cap_val} on {endpoint}", self.client_address[0])
-             else:
-                 db_execute("DELETE FROM budget_caps WHERE endpoint = ?", (endpoint,), flush_now=True)
-         except ValueError:
-             db_execute("DELETE FROM budget_caps WHERE endpoint = ?", (endpoint,), flush_now=True)
+            raw_cap = params.get("cap_gbp", [""]).pop(0).strip()
+            try:
+                cap_val = float(raw_cap)
+                if math.isfinite(cap_val) and 0 < cap_val <= 10_000_000:
+                    db_execute("INSERT OR REPLACE INTO budget_caps (endpoint, monthly_cap_gbp) VALUES (?, ?)", (target_key, cap_val), flush_now=True)
+                    security_audit_log("BUDGET_CAP_SET", f"Set monthly cap {cap_val} on {target_key}", self.client_address[0])
+                else:
+                    db_execute("DELETE FROM budget_caps WHERE endpoint IN (?, ?)", (target_key, endpoint), flush_now=True)
+            except ValueError:
+                db_execute("DELETE FROM budget_caps WHERE endpoint IN (?, ?)", (target_key, endpoint), flush_now=True)
         elif self.path == "/action/approve_ai" and endpoint:
-            db_execute("INSERT OR REPLACE INTO approved_ai (endpoint, approved_at) VALUES (?, ?)", (endpoint, time.time()), flush_now=True)
-            security_audit_log("AI_VENDOR_APPROVED", f"Approved AI endpoint {endpoint}", self.client_address[0])
+            db_execute("INSERT OR REPLACE INTO approved_ai (endpoint, approved_at) VALUES (?, ?)", (target_key, time.time()), flush_now=True)
+            security_audit_log("AI_VENDOR_APPROVED", f"Approved AI endpoint {target_key}", self.client_address[0])
         elif self.path == "/action/sovereign":
             new_state = "false" if is_sovereign_eu_mode() else "true"
             db_execute("INSERT OR REPLACE INTO system_state (key, value) VALUES ('sovereign_eu', ?)", (new_state,), flush_now=True)
             security_audit_log("SOVEREIGN_AI_TOGGLED", f"UK/EU Sovereign AI mode set to {new_state}", self.client_address[0])
-
         elif self.path == "/action/currency":
             new_curr = params.get("currency", ["GBP"]).pop(0).upper()
             if new_curr in CURRENCY_RATES:
@@ -1153,17 +1297,17 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
             fix_title, fix_code = generate_remediation_snippet(target_ep, caller, category, diagnosis)
 
             fix_html = (
-                "<!DOCTYPE html><html lang='en'><head><meta charset='UTF-8'>"
-                f"<title>GhostLink Fix Generator | {html.escape(target_ep)}</title>"
-                "<style>body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#0d1117;color:#c9d1d9;margin:0;padding:32px;}"
+                "\x3c!DOCTYPE html\x3e\x3chtml lang='en'\x3e\x3chead\x3e\x3cmeta charset='UTF-8'\x3e"
+                f"\x3ctitle\x3eGhostLink Fix Generator | {html.escape(target_ep)}\x3c/title\x3e"
+                "\x3cstyle\x3ebody{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#0d1117;color:#c9d1d9;margin:0;padding:32px;}"
                 ".box{max-width:820px;margin:0 auto;background:#161b22;border:1px solid #30363d;border-radius:10px;padding:28px;}"
                 "h1{font-size:20px;color:#f0f6fc;margin-top:0;}.meta{font-size:13px;color:#8b949e;margin-bottom:18px;}"
                 "pre{background:#090d16;border:1px solid #30363d;border-radius:8px;padding:18px;color:#79c0ff;font-size:13px;overflow-x:auto;line-height:1.55;}"
-                ".back-btn{display:inline-block;margin-top:18px;background:#21262d;border:1px solid #30363d;color:#f0f6fc;padding:8px 16px;border-radius:6px;text-decoration:none;font-size:13px;font-weight:600;}</style></head><body>"
-                f"<div class='box'><h1>{html.escape(fix_title)}</h1>"
-                f"<div class='meta'>Endpoint: <code>{html.escape(target_ep)}</code> | Offending Workload: <code>{html.escape(caller)}</code></div>"
-                f"<pre>{html.escape(fix_code)}</pre>"
-                "<a href='/' class='back-btn'>Back to Executive Dashboard</a></div></body></html>"
+                ".back-btn{display:inline-block;margin-top:18px;background:#21262d;border:1px solid #30363d;color:#f0f6fc;padding:8px 16px;border-radius:6px;text-decoration:none;font-size:13px;font-weight:600;}\x3c/style\x3e\x3c/head\x3e\x3cbody\x3e"
+                f"\x3cdiv class='box'\x3e\x3ch1\x3e{html.escape(fix_title)}\x3c/h1\x3e"
+                f"\x3cdiv class='meta'\x3eEndpoint: \x3ccode\x3e{html.escape(target_ep)}\x3c/code\x3e | Offending Workload: \x3ccode\x3e{html.escape(caller)}\x3c/code\x3e\x3c/div\x3e"
+                f"\x3cpre\x3e{html.escape(fix_code)}\x3c/pre\x3e"
+                "\x3ca href='/' class='back-btn'\x3eBack to Executive Dashboard\x3c/a\x3e\x3c/div\x3e\x3c/body\x3e\x3c/html\x3e"
             )
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -1212,6 +1356,7 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
                 "licensed_org": LICENSE_INFO["org"],
                 "tier": LICENSE_INFO["tier"],
                 "sovereign_uk_eu_mode": is_sovereign_eu_mode(),
+                "mitm_l7_inspection": MITM_ENABLED,
                 "annual_savings_gbp": total_savings,
                 "zombie_endpoints": zombie_count,
                 "security_risks": security_risks,
@@ -1235,6 +1380,12 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(output.getvalue().encode("utf-8"))
             return
+        def tag(name: str, attrs: str = "", body: str = "", void: bool = False) -> str:
+            attr_part = f" {attrs}" if attrs else ""
+            if void:
+                return f"\x3c{name}{attr_part}\x3e"
+            return f"\x3c{name}{attr_part}\x3e{body}\x3c/{name}\x3e"
+
         curr_code, curr_sym, _ = get_active_currency()
         sovereign_on = is_sovereign_eu_mode()
         active_filter = query_params.get("filter", ["all"]).pop(0)
@@ -1259,6 +1410,7 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
             encoded_ep = urllib.parse.quote(i["endpoint"], safe="")
             safe_caller = html.escape(i["top_caller"])
             safe_cat = html.escape(i["category"])
+            safe_diag = html.escape(i["diagnosis"])
             waste_str = f"{fmt_currency(i['est_annual_waste'])}/yr" if i["est_annual_waste"] > 0 else "-"
             cap_val_str = f"{int(i['budget_cap_gbp'])}" if i["budget_cap_gbp"] else ""
             btn_action = "release" if i["is_quarantined"] else "block"
@@ -1266,55 +1418,77 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
             btn_cls = "btn-release" if i["is_quarantined"] else "btn-quarantine"
 
             approve_ai_btn = (
-                f"<form method='POST' action='/action/approve_ai' style='margin:0;'>"
-                f"<input type='hidden' name='csrf' value='{csrf}'>"
-                f"<input type='hidden' name='endpoint' value='{safe_ep}'>"
-                f"<button type='submit' class='fix-link' style='cursor:pointer;'>Approve AI</button></form>"
+                tag(
+                    "form", "method='POST' action='/action/approve_ai' style='margin:0;'",
+                    tag("input", f"type='hidden' name='csrf' value='{csrf}'", void=True)
+                    + tag("input", f"type='hidden' name='endpoint' value='{safe_ep}'", void=True)
+                    + tag("button", "type='submit' class='fix-link' style='cursor:pointer;'", "Approve AI")
+                )
                 if i["is_shadow_ai"]
                 else ""
             )
 
-            rows_list.append(
-                f"<tr><td class='mono'>{safe_ep}<div style='font-size:11px;color:#8b949e;margin-top:2px;'>{safe_cat} | {i['avg_ms']}ms avg</div></td>"
-                f"<td><span class='caller-tag'>{safe_caller}</span></td>"
-                f"<td>{i['total_calls']}</td>"
-                f"<td class='waste'>{waste_str}</td>"
-                f"<td><form method='POST' action='/action/cap' style='display:flex;gap:4px;margin:0;'>"
-                f"<input type='hidden' name='csrf' value='{csrf}'><input type='hidden' name='endpoint' value='{safe_ep}'>"
-                f"<input type='text' name='cap_gbp' value='{cap_val_str}' placeholder='{curr_sym}/mo' class='cap-input'>"
-                f"<button type='submit' class='cap-btn'>Set</button></form></td>"
-                f"<td><span class='badge {i['badge_class']}'>{html.escape(i['diagnosis'])}</span></td>"
-                f"<td><div style='display:flex;gap:6px;align-items:center;flex-wrap:wrap;'>"
-                f"<form method='POST' action='/action/quarantine' style='margin:0;'>"
-                f"<input type='hidden' name='csrf' value='{csrf}'><input type='hidden' name='endpoint' value='{safe_ep}'>"
-                f"<input type='hidden' name='action' value='{btn_action}'>"
-                f"<button type='submit' class='action-btn {btn_cls}'>{btn_label}</button></form>"
-                f"{approve_ai_btn}<a href='/fix?endpoint={encoded_ep}' class='fix-link'>Get Fix</a></div></td></tr>"
+            cap_form = tag(
+                "form", "method='POST' action='/action/cap' style='display:flex;gap:4px;margin:0;'",
+                tag("input", f"type='hidden' name='csrf' value='{csrf}'", void=True)
+                + tag("input", f"type='hidden' name='endpoint' value='{safe_ep}'", void=True)
+                + tag("input", f"type='text' name='cap_gbp' value='{cap_val_str}' placeholder='{curr_sym}/mo' class='cap-input'", void=True)
+                + tag("button", "type='submit' class='cap-btn'", "Set")
+            )
+            quarantine_form = tag(
+                "form", "method='POST' action='/action/quarantine' style='margin:0;'",
+                tag("input", f"type='hidden' name='csrf' value='{csrf}'", void=True)
+                + tag("input", f"type='hidden' name='endpoint' value='{safe_ep}'", void=True)
+                + tag("input", f"type='hidden' name='action' value='{btn_action}'", void=True)
+                + tag("button", f"type='submit' class='action-btn {btn_cls}'", btn_label)
+            )
+            actions_div = tag(
+                "div", "style='display:flex;gap:6px;align-items:center;flex-wrap:wrap;'",
+                quarantine_form + approve_ai_btn + tag("a", f"href='/fix?endpoint={encoded_ep}' class='fix-link'", "Get Fix")
             )
 
-        rows_html = "".join(rows_list) if rows_list else "<tr><td colspan='7' style='text-align:center;color:#8b949e;padding:24px;'>No matching endpoints found. Awaiting traffic or adjust your search filter...</td></tr>"
+            rows_list.append(
+                tag(
+                    "tr", "",
+                    tag("td", "class='mono'", safe_ep + tag("div", "style='font-size:11px;color:#8b949e;margin-top:2px;'", f"{safe_cat} | {i['avg_ms']}ms avg"))
+                    + tag("td", "", tag("span", "class='caller-tag'", safe_caller))
+                    + tag("td", "", str(i["total_calls"]))
+                    + tag("td", "class='waste'", waste_str)
+                    + tag("td", "", cap_form)
+                    + tag("td", "", tag("span", f"class='badge {i['badge_class']}'", safe_diag))
+                    + tag("td", "", actions_div)
+                )
+            )
 
+        rows_html = "".join(rows_list) if rows_list else tag("tr", "", tag("td", "colspan='7' style='text-align:center;color:#8b949e;padding:24px;'", "No matching endpoints found. Awaiting traffic or adjust your search filter..."))
+
+        mitm_mode_label = "L7 HTTPS MITM: ON" if MITM_ENABLED else "TLS SNI: ON"
         enterprise_badge = (
-            f"<span style='color:#3fb950;'>Auto-Quarantine: ON | /metrics: ACTIVE | mTLS: {'ON' if MTLS_ENABLED else 'READY'}</span>"
+            tag("span", "style='color:#3fb950;'", f"Auto-Quarantine: ON | {mitm_mode_label} | /metrics: ACTIVE | mTLS: {'ON' if MTLS_ENABLED else 'READY'}")
             if IS_ENTERPRISE
-            else "<span style='color:#8b949e;'>Growth Tier (Upgrade to Enterprise for Auto-Quarantine, Prometheus &amp; mTLS)</span>"
+            else tag("span", "style='color:#8b949e;'", f"Growth Tier ({mitm_mode_label} | Upgrade to Enterprise for Auto-Quarantine, Prometheus & mTLS)")
         )
-        metrics_btn = "<a href='/metrics' class='export-btn'>Prometheus /metrics</a>" if IS_ENTERPRISE else ""
+        metrics_btn = tag("a", "href='/metrics' class='export-btn'", "Prometheus /metrics") if IS_ENTERPRISE else ""
         digest_btn = (
-            f"<form method='POST' action='/action/digest' style='margin:0;'><input type='hidden' name='csrf' value='{csrf}'>"
-            "<button type='submit' class='export-btn' style='cursor:pointer;'>Send Slack Digest</button></form>"
+            tag(
+                "form", "method='POST' action='/action/digest' style='margin:0;'",
+                tag("input", f"type='hidden' name='csrf' value='{csrf}'", void=True)
+                + tag("button", "type='submit' class='export-btn' style='cursor:pointer;'", "Send Slack Digest")
+            )
             if SLACK_WEBHOOK_URL
             else ""
         )
-        sovereign_btn = (
-            f"<form method='POST' action='/action/sovereign' style='margin:0;'><input type='hidden' name='csrf' value='{csrf}'>"
-            f"<button type='submit' class='export-btn' style='cursor:pointer;{'border-color:#3fb950;color:#3fb950;' if sovereign_on else ''}'>UK/EU Sovereign AI: {'ON' if sovereign_on else 'OFF'}</button></form>"
+        sovereign_btn = tag(
+            "form", "method='POST' action='/action/sovereign' style='margin:0;'",
+            tag("input", f"type='hidden' name='csrf' value='{csrf}'", void=True)
+            + tag("button", f"type='submit' class='export-btn' style='cursor:pointer;{'border-color:#3fb950;color:#3fb950;' if sovereign_on else ''}'", f"UK/EU Sovereign AI: {'ON' if sovereign_on else 'OFF'}")
         )
-        currency_switcher_html = (
-            f"<form method='POST' action='/action/currency' style='display:inline-flex;gap:4px;margin:0;'><input type='hidden' name='csrf' value='{csrf}'>"
-            f"<button type='submit' name='currency' value='GBP' class='export-btn' style='cursor:pointer;{'border-color:#58a6ff;color:#fff;' if curr_code=='GBP' else ''}'>GBP (£)</button>"
-            f"<button type='submit' name='currency' value='USD' class='export-btn' style='cursor:pointer;{'border-color:#58a6ff;color:#fff;' if curr_code=='USD' else ''}'>USD ($)</button>"
-            f"<button type='submit' name='currency' value='EUR' class='export-btn' style='cursor:pointer;{'border-color:#58a6ff;color:#fff;' if curr_code=='EUR' else ''}'>EUR (€)</button></form>"
+        currency_switcher_html = tag(
+            "form", "method='POST' action='/action/currency' style='display:inline-flex;gap:4px;margin:0;'",
+            tag("input", f"type='hidden' name='csrf' value='{csrf}'", void=True)
+            + tag("button", f"type='submit' name='currency' value='GBP' class='export-btn' style='cursor:pointer;{'border-color:#58a6ff;color:#fff;' if curr_code=='GBP' else ''}'", "GBP (£)")
+            + tag("button", f"type='submit' name='currency' value='USD' class='export-btn' style='cursor:pointer;{'border-color:#58a6ff;color:#fff;' if curr_code=='USD' else ''}'", "USD ($)")
+            + tag("button", f"type='submit' name='currency' value='EUR' class='export-btn' style='cursor:pointer;{'border-color:#58a6ff;color:#fff;' if curr_code=='EUR' else ''}'", "EUR (€)")
         )
 
         css_block = (
@@ -1346,12 +1520,6 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
             ".btn-release{background:rgba(63,185,80,0.18);color:#3fb950;border:1px solid rgba(63,185,80,0.4);}.btn-release:hover{background:#3fb950;color:#fff;}"
             ".fix-link{background:#21262d;border:1px solid #30363d;color:#79c0ff;padding:5px 9px;border-radius:6px;font-size:11.5px;font-weight:600;text-decoration:none;}.fix-link:hover{background:#30363d;color:#fff;}"
         )
-
-        def tag(name: str, attrs: str = "", body: str = "", void: bool = False) -> str:
-            attr_part = f" {attrs}" if attrs else ""
-            if void:
-                return f"\x3c{name}{attr_part}\x3e"
-            return f"\x3c{name}{attr_part}\x3e{body}\x3c/{name}\x3e"
 
         header_left = tag(
             "div", "",
@@ -1482,10 +1650,11 @@ def run_server(port, handler, bind_addr: str = "0.0.0.0", use_tls: bool = False,
         httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True)
     httpd.serve_forever()
 
-if __name__ == "__main__":
+def main():
     init_db()
     print(f"[*] Asymmetric License Verified: {LICENSE_INFO['org']} ({LICENSE_INFO['tier']})")
     print(f"[*] Storage Encryption Active: {DB_KEY_MODE} ({DB_FILE})")
+    print(f"[*] Inspection Mode: {'Layer-7 HTTPS MITM + TLS SNI' if MITM_ENABLED else 'Zero-Cert TLS SNI Passthrough'}")
     print(f"[*] Listeners: Proxy=0.0.0.0:8888 | UI=0.0.0.0:8889 (mTLS={'ON' if MTLS_ENABLED else 'OFF'}) | Sidecar=127.0.0.1:8890/8891")
     if AUTO_GENERATED_PWD:
         print(f"[!] GHOSTLINK_ADMIN_PASSWORD not set. Generated one-time admin password: {ADMIN_PASSWORD}")
@@ -1494,3 +1663,8 @@ if __name__ == "__main__":
     threading.Thread(target=run_server, args=(TRANSPARENT_HTTP_PORT, GhostProxyHandler, "127.0.0.1", False, False), daemon=True).start()
     threading.Thread(target=start_transparent_tls_listener, daemon=True).start()
     run_server(DASHBOARD_PORT, DashboardUIHandler, bind_addr="0.0.0.0", use_tls=TLS_ENABLED, require_mtls=MTLS_ENABLED)
+
+if globals().get("__name__") == "__main__":
+    main()
+
+
