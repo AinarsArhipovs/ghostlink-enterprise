@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>GhostLink Enterprise | Stop Paying for Zombie APIs, Shadow AI & AWS NAT Waste</title>
+    <title>GhostLink Enterprise | AI Agent Loop Breaker, Sovereign AI & Cloud FinOps</title>
     <style>
         :root {
             --bg: #090d16;
@@ -32,21 +32,42 @@
 
         .container { max-width: 1140px; margin: 0 auto; padding: 0 20px; }
 
-        /* Navbar */
         nav {
             display: flex;
             justify-content: space-between;
             align-items: center;
             padding: 16px 0;
             border-bottom: 1px solid var(--border);
-            gap: 12px;
+            gap: 10px;
+            flex-wrap: wrap;
         }
         .logo { font-size: 19px; font-weight: 800; letter-spacing: -0.5px; display: flex; align-items: center; gap: 6px; white-space: nowrap; }
-        .nav-links { display: flex; gap: 22px; align-items: center; }
-        .nav-links a:not(.btn) { color: var(--muted); text-decoration: none; font-size: 14px; font-weight: 500; }
-        .nav-links a:not(.btn):hover { color: var(--text); }
+        .nav-right { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+        .nav-links { display: flex; gap: 20px; align-items: center; }
+        .nav-links a { color: var(--muted); text-decoration: none; font-size: 14px; font-weight: 500; }
+        .nav-links a:hover { color: var(--text); }
 
-        /* Buttons */
+        .curr-switch {
+            display: inline-flex;
+            background: #111827;
+            border: 1px solid #374151;
+            border-radius: 8px;
+            padding: 3px;
+            gap: 2px;
+        }
+        .curr-btn {
+            background: transparent;
+            border: none;
+            color: var(--muted);
+            font-size: 12px;
+            font-weight: 700;
+            padding: 5px 9px;
+            border-radius: 6px;
+            cursor: pointer;
+            font-family: inherit;
+        }
+        .curr-btn.active { background: var(--primary); color: #fff; }
+
         .btn {
             display: inline-flex;
             align-items: center;
@@ -67,11 +88,7 @@
         .btn-outline { background: transparent; border: 1px solid #374151; color: var(--text); }
         .btn-outline:hover { background: #1f2937; border-color: #4b5563; }
 
-        /* Hero Section */
-        .hero {
-            text-align: center;
-            padding: 52px 0 36px;
-        }
+        .hero { text-align: center; padding: 52px 0 36px; }
         .pill {
             display: inline-block;
             background: rgba(16, 185, 129, 0.1);
@@ -91,17 +108,11 @@
             max-width: 900px;
             margin: 0 auto 18px;
         }
-        .hero p {
-            font-size: clamp(16px, 2.5vw, 18.5px);
-            color: var(--muted);
-            max-width: 700px;
-            margin: 0 auto 28px;
-        }
+        .hero p { font-size: clamp(16px, 2.5vw, 18.5px); color: var(--muted); max-width: 710px; margin: 0 auto 28px; }
         .hero-ctas { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
 
-        /* --- INTERACTIVE LIVE SANDBOX SIMULATOR --- */
         .sandbox-wrapper {
-            max-width: 1020px;
+            max-width: 1040px;
             margin: 44px auto 0;
             text-align: left;
             background: #05080f;
@@ -120,7 +131,7 @@
             gap: 10px;
             flex-wrap: wrap;
         }
-        .dots { display: flex; gap: 6px; align-items: center; }
+        .dots { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
         .dot { width: 10px; height: 10px; border-radius: 50%; }
         .dot.r { background: #ef4444; } .dot.y { background: #f59e0b; } .dot.g { background: #10b981; }
         .sandbox-badge {
@@ -131,7 +142,7 @@
             font-weight: 700;
             padding: 2px 8px;
             border-radius: 99px;
-            margin-left: 8px;
+            margin-left: 6px;
         }
         .sandbox-body { padding: 20px; }
         .sb-kpis { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 18px; }
@@ -139,14 +150,7 @@
         .sb-kpi span { font-size: 11px; color: var(--muted); text-transform: uppercase; display: block; }
         .sb-kpi strong { display: block; font-size: 24px; margin-top: 4px; }
 
-        .sb-toolbar {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            gap: 10px;
-            margin-bottom: 14px;
-            flex-wrap: wrap;
-        }
+        .sb-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
         .sb-filters { display: flex; gap: 6px; flex-wrap: wrap; }
         .sb-filter-btn {
             background: #111827;
@@ -160,16 +164,7 @@
             font-family: inherit;
         }
         .sb-filter-btn.active { background: var(--primary); border-color: var(--primary); color: #fff; }
-        .sb-search {
-            background: #111827;
-            border: 1px solid #374151;
-            color: var(--text);
-            padding: 6px 12px;
-            border-radius: 6px;
-            font-size: 12.5px;
-            width: 210px;
-        }
-
+        .sb-search { background: #111827; border: 1px solid #374151; color: var(--text); padding: 6px 12px; border-radius: 6px; font-size: 12.5px; width: 210px; }
         .table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; }
         .sb-table { width: 100%; min-width: 780px; border-collapse: collapse; font-size: 12.5px; background: #0d1320; border-radius: 8px; overflow: hidden; }
         .sb-table th, .sb-table td { padding: 11px 10px; border-bottom: 1px solid #1f2937; text-align: left; }
@@ -181,15 +176,7 @@
         .b-purple { background: rgba(163, 113, 247, 0.18); color: #d2a8ff; }
         .b-ok { background: rgba(16, 185, 129, 0.15); color: #34d399; }
 
-        .sb-btn {
-            border: none;
-            padding: 5px 9px;
-            border-radius: 5px;
-            font-size: 11px;
-            font-weight: 600;
-            cursor: pointer;
-            font-family: inherit;
-        }
+        .sb-btn { border: none; padding: 5px 9px; border-radius: 5px; font-size: 11px; font-weight: 600; cursor: pointer; font-family: inherit; }
         .sb-btn-q { background: rgba(239, 68, 68, 0.18); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.4); }
         .sb-btn-q:hover { background: #ef4444; color: #fff; }
         .sb-btn-rel { background: rgba(16, 185, 129, 0.18); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.4); }
@@ -198,15 +185,9 @@
         .sb-btn-fix:hover { background: #0284c7; color: #fff; }
         .sb-btn-sim { background: #1f2937; border: 1px solid #4b5563; color: #f9fafb; }
         .sb-btn-sim:hover { background: #374151; }
+        .sb-btn-sov-on { background: rgba(16, 185, 129, 0.18); border: 1px solid #10b981; color: #34d399; }
 
-        .fix-drawer {
-            display: none;
-            margin-top: 14px;
-            background: #090d16;
-            border: 1px solid #38bdf8;
-            border-radius: 8px;
-            padding: 16px;
-        }
+        .fix-drawer { display: none; margin-top: 14px; background: #090d16; border: 1px solid #38bdf8; border-radius: 8px; padding: 16px; }
         .fix-drawer.open { display: block; animation: fadeIn 0.2s ease; }
         .fix-drawer pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; color: #7dd3fc; overflow-x: auto; line-height: 1.5; margin-top: 8px; }
         @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
@@ -224,7 +205,6 @@
             color: #d1d5db;
         }
 
-        /* Value Props Grid */
         .section { padding: 64px 0; border-top: 1px solid var(--border); }
         .section-header { text-align: center; max-width: 680px; margin: 0 auto 44px; }
         .section-header h2 { font-size: clamp(26px, 4vw, 34px); font-weight: 800; letter-spacing: -0.8px; margin-bottom: 12px; line-height: 1.2; }
@@ -235,7 +215,6 @@
         .card h3 { font-size: 18px; margin-bottom: 8px; }
         .card p { color: var(--muted); font-size: 14.5px; }
 
-        /* ROI Calculator */
         .calc-box {
             background: var(--surface);
             border: 1px solid #374151;
@@ -252,15 +231,7 @@
         .roi-result { background: #090d16; border: 1px solid #1f2937; border-radius: 12px; padding: 28px 20px; text-align: center; }
         .roi-number { font-size: clamp(36px, 6vw, 48px); font-weight: 800; color: var(--accent); margin: 8px 0; }
 
-        /* Pricing Cards with Interactive Hover Glow */
-        .pricing-grid {
-            display: grid;
-            grid-template-columns: repeat(auto-fit, minmax(310px, 1fr));
-            gap: 26px;
-            max-width: 920px;
-            margin: 0 auto;
-            align-items: stretch;
-        }
+        .pricing-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(310px, 1fr)); gap: 26px; max-width: 920px; margin: 0 auto; align-items: stretch; }
         .price-card {
             background: var(--surface);
             border: 1px solid #263042;
@@ -271,64 +242,20 @@
             flex-direction: column;
             transition: transform 0.25s ease, box-shadow 0.25s ease, border-color 0.25s ease, background-color 0.25s ease;
         }
-        .price-card:hover {
-            transform: translateY(-5px);
-            background-color: var(--surface-hover);
-            border-color: #60a5fa;
-            box-shadow: 0 20px 45px -12px rgba(59, 130, 246, 0.28), 0 0 24px rgba(59, 130, 246, 0.14);
-        }
-        .price-card.featured {
-            border: 2px solid var(--primary);
-            background: linear-gradient(180deg, #131c31 0%, #111827 100%);
-        }
-        .price-card.featured:hover {
-            border-color: #93c5fd;
-            background: linear-gradient(180deg, #182542 0%, #162033 100%);
-            box-shadow: 0 24px 55px -12px rgba(59, 130, 246, 0.42), 0 0 32px rgba(59, 130, 246, 0.22);
-        }
-        .badge-popular {
-            position: absolute; top: -12px; right: 20px; background: var(--primary); color: #fff;
-            font-size: 11px; font-weight: 700; padding: 4px 12px; border-radius: 999px; letter-spacing: 0.4px;
-        }
+        .price-card:hover { transform: translateY(-5px); background-color: var(--surface-hover); border-color: #60a5fa; box-shadow: 0 20px 45px -12px rgba(59, 130, 246, 0.28), 0 0 24px rgba(59, 130, 246, 0.14); }
+        .price-card.featured { border: 2px solid var(--primary); background: linear-gradient(180deg, #131c31 0%, #111827 100%); }
+        .price-card.featured:hover { border-color: #93c5fd; background: linear-gradient(180deg, #182542 0%, #162033 100%); box-shadow: 0 24px 55px -12px rgba(59, 130, 246, 0.42), 0 0 32px rgba(59, 130, 246, 0.22); }
+        .badge-popular { position: absolute; top: -12px; right: 20px; background: var(--primary); color: #fff; font-size: 11px; font-weight: 700; padding: 4px 12px; border-radius: 999px; letter-spacing: 0.4px; }
         .price { font-size: 40px; font-weight: 800; margin: 14px 0 6px; }
         .price span { font-size: 15px; color: var(--muted); font-weight: 400; }
-        .plan-divider {
-            font-size: 11.5px;
-            font-weight: 700;
-            text-transform: uppercase;
-            letter-spacing: 0.8px;
-            color: #60a5fa;
-            margin: 18px 0 12px;
-            padding-top: 14px;
-            border-top: 1px solid #1f2937;
-        }
+        .plan-divider { font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.8px; color: #60a5fa; margin: 18px 0 12px; padding-top: 14px; border-top: 1px solid #1f2937; }
         .features { list-style: none; margin: 0 0 28px; flex: 1; }
         .features li { margin-bottom: 12px; font-size: 14px; color: #d1d5db; display: flex; align-items: flex-start; gap: 10px; line-height: 1.45; }
         .features li::before { content: "✓"; color: var(--accent); font-weight: bold; flex-shrink: 0; }
         .features li.ent-item::before { content: "★"; color: #60a5fa; }
-        .ent-pill {
-            display: inline-block;
-            background: rgba(59, 130, 246, 0.18);
-            color: #93c5fd;
-            border: 1px solid rgba(59, 130, 246, 0.35);
-            font-size: 10px;
-            font-weight: 700;
-            padding: 1px 6px;
-            border-radius: 4px;
-            text-transform: uppercase;
-            margin-left: 4px;
-            vertical-align: middle;
-        }
+        .ent-pill { display: inline-block; background: rgba(59, 130, 246, 0.18); color: #93c5fd; border: 1px solid rgba(59, 130, 246, 0.35); font-size: 10px; font-weight: 700; padding: 1px 6px; border-radius: 4px; text-transform: uppercase; margin-left: 4px; vertical-align: middle; }
 
-        /* Side-by-Side Comparison Table */
-        .compare-wrapper {
-            max-width: 920px;
-            margin: 44px auto 0;
-            background: var(--surface);
-            border: 1px solid #1f2937;
-            border-radius: 14px;
-            overflow: hidden;
-        }
+        .compare-wrapper { max-width: 920px; margin: 44px auto 0; background: var(--surface); border: 1px solid #1f2937; border-radius: 14px; overflow: hidden; }
         .compare-header { padding: 18px 22px; background: #0d1320; border-bottom: 1px solid #1f2937; font-size: 16px; font-weight: 700; }
         .compare-table { width: 100%; min-width: 580px; border-collapse: collapse; font-size: 14px; }
         .compare-table th, .compare-table td { padding: 13px 20px; border-bottom: 1px solid #1f2937; text-align: left; }
@@ -342,7 +269,7 @@
         footer { border-top: 1px solid var(--border); padding: 36px 0; text-align: center; color: var(--muted); font-size: 13.5px; }
 
         @media (max-width: 768px) {
-            .nav-links a:not(.btn) { display: none; }
+            .nav-links { display: none; }
             .hero { padding: 40px 0 32px; }
             .hero-ctas { flex-direction: column; }
             .hero-ctas .btn { width: 100%; }
@@ -356,70 +283,62 @@
 <div class="container">
     <nav>
         <div class="logo">👻 GhostLink <span style="color:var(--primary);font-size:11px;font-weight:700;">ENTERPRISE</span></div>
-        <div class="nav-links">
-            <a href="#sandbox">Interactive Demo</a>
-            <a href="#how-it-works">Capabilities</a>
-            <a href="#calculator">ROI Calculator</a>
-            <a href="#pricing">Pricing</a>
+        <div class="nav-right">
+            <div class="nav-links">
+                <a href="#sandbox">AI &amp; FinOps Sandbox</a>
+                <a href="#how-it-works">Capabilities</a>
+                <a href="#calculator">ROI Calculator</a>
+                <a href="#pricing">Pricing</a>
+            </div>
+            <div class="curr-switch" role="group" aria-label="Select Currency">
+                <button class="curr-btn active" onclick="setCurrency('GBP', this)">£ GBP</button>
+                <button class="curr-btn" onclick="setCurrency('USD', this)">$ USD</button>
+                <button class="curr-btn" onclick="setCurrency('EUR', this)">€ EUR</button>
+            </div>
             <a href="#pricing" class="btn btn-primary" style="padding: 8px 14px; font-size: 13.5px; min-height: 38px;">Get License</a>
         </div>
     </nav>
 
-    <!-- HERO + INTERACTIVE LIVE SANDBOX SIMULATOR -->
     <section class="hero">
-        <div class="pill">Kernel Transparent Sidecar • Monthly £ Budget Caps • Shadow AI Radar</div>
-        <h1>Stop Paying Cloud Bills for Zombie APIs, Shadow AI &amp; AWS NAT Waste</h1>
-        <p>GhostLink intercepts outbound microservice traffic at the Linux kernel layer—even when apps ignore <code>HTTP_PROXY</code>—enforces hard monthly £ budget caps, and generates instant Terraform fixes.</p>
+        <div class="pill">AI Agent Loop Breaker • UK/EU Sovereign AI Guard • Kernel FinOps Sidecar</div>
+        <h1>Stop Infinite AI Agent Loops, Silent LLM Drift &amp; AWS NAT Waste</h1>
+        <p>GhostLink intercepts outbound microservice &amp; AI agent traffic at the Linux kernel layer—stopping runaway LangChain/AutoGen retry storms, enforcing UK/EU AI data residency, and capping monthly cloud bills.</p>
         <div class="hero-ctas">
             <a href="#pricing" class="btn btn-primary">Deploy GhostLink Today →</a>
             <a href="#calculator" class="btn btn-outline">Calculate Your Cloud Waste</a>
         </div>
 
-        <!-- LIVE INTERACTIVE BROWSER SANDBOX -->
         <div id="sandbox" class="sandbox-wrapper">
             <div class="window-bar">
                 <div class="dots">
                     <div class="dot r"></div><div class="dot y"></div><div class="dot g"></div>
-                    <span class="sandbox-badge">INTERACTIVE SANDBOX — CLICK BUTTONS BELOW TO TEST</span>
+                    <span class="sandbox-badge">INTERACTIVE SANDBOX — TEST v2.4.0 AI &amp; FINOPS CONTROLS</span>
                 </div>
-                <button class="sb-btn sb-btn-sim" onclick="resetSandbox()">↺ Reset Demo</button>
+                <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                    <button id="sov-toggle-btn" class="sb-btn sb-btn-sim" onclick="toggleSovereign()">UK/EU Sovereign AI: OFF</button>
+                    <button class="sb-btn sb-btn-sim" onclick="resetSandbox()">↺ Reset Demo</button>
+                </div>
             </div>
 
             <div class="sandbox-body">
                 <div class="sb-kpis">
                     <div class="sb-kpi"><span>Est. Annual Recoverable Waste</span><strong id="sb-total-savings" style="color:var(--accent);">£61,420.00</strong></div>
-                    <div class="sb-kpi"><span>Governance &amp; Waste Issues</span><strong id="sb-issue-count" style="color:var(--primary);">4</strong></div>
-                    <div class="sb-kpi"><span>Unencrypted Security Risks</span><strong id="sb-sec-count" style="color:var(--danger);">1</strong></div>
+                    <div class="sb-kpi"><span>Governance &amp; AI Loop Issues</span><strong id="sb-issue-count" style="color:var(--primary);">4</strong></div>
+                    <div class="sb-kpi"><span>Security &amp; Residency Risks</span><strong id="sb-sec-count" style="color:var(--danger);">1</strong></div>
                 </div>
 
                 <div class="sb-toolbar">
                     <div class="sb-filters">
                         <button class="sb-filter-btn active" onclick="setFilter('all', this)">All (5)</button>
-                        <button class="sb-filter-btn" onclick="setFilter('waste', this)">Waste &amp; Shadow AI</button>
+                        <button class="sb-filter-btn" onclick="setFilter('waste', this)">Waste &amp; AI Loops</button>
                         <button class="sb-filter-btn" onclick="setFilter('ai', this)">AI / LLM Only</button>
-                        <button class="sb-filter-btn" onclick="setFilter('security', this)">Security Risks</button>
+                        <button class="sb-filter-btn" onclick="setFilter('security', this)">Security &amp; Residency</button>
                     </div>
                     <input type="text" id="sb-search" class="sb-search" placeholder="Search pod or endpoint..." oninput="renderSandbox()">
                 </div>
 
-                <div class="table-scroll">
-                    <table class="sb-table">
-                        <thead>
-                            <tr>
-                                <th>Destination Endpoint &amp; Latency</th>
-                                <th>Primary Caller</th>
-                                <th>Calls</th>
-                                <th>Est. Annual Waste</th>
-                                <th>Monthly Cap</th>
-                                <th>Diagnosis</th>
-                                <th>Live Actions</th>
-                            </tr>
-                        </thead>
-                        <tbody id="sb-tbody"></tbody>
-                    </table>
-                </div>
+                <div id="sb-table-mount" class="table-scroll"></div>
 
-                <!-- AUTO-GENERATED TERRAFORM / K8S FIX DRAWER -->
                 <div id="fix-drawer" class="fix-drawer">
                     <div style="display:flex;justify-content:space-between;align-items:center;">
                         <strong id="fix-title" style="color:#f9fafb;font-size:14px;">Generated Fix</strong>
@@ -430,57 +349,54 @@
             </div>
 
             <div class="sandbox-footer">
-                <span id="sb-status-msg">Try clicking <strong>+ Simulate Loop</strong> on OpenAI to trip its £2,000/mo Budget Cap, or click <strong>Get Fix</strong> on S3 to generate Terraform.</span>
+                <span id="sb-status-msg">Try clicking <strong>UK/EU Sovereign AI: OFF</strong> in the top bar, or click <strong>+ Simulate Loop</strong> on OpenAI to trigger the AI Agent Loop Breaker.</span>
                 <a href="#pricing" style="color:#60a5fa;font-weight:600;text-decoration:none;">Deploy on your cluster →</a>
             </div>
         </div>
     </section>
 
-    <!-- HOW IT WORKS -->
     <section id="how-it-works" class="section">
         <div class="section-header">
-            <h2>Detect, Cap &amp; Fix Cloud Waste Automatically</h2>
-            <p>Heavy APM suites cost £50k/year and require invasive SDK changes. GhostLink works at the Linux kernel layer and enforces hard £ budget guardrails.</p>
+            <h2>Built for Uncommon AI Agent &amp; Cloud Infrastructure Bugs</h2>
+            <p>Standard APM tools cost <span class="dyn-money" data-gbp="50000">£50,000</span>/year and miss network-level AI agent failure modes. GhostLink protects your cluster at the Linux kernel layer.</p>
         </div>
         <div class="grid-3">
             <div class="card">
-                <h3>1. Hard Monthly £ Budget Caps</h3>
-                <p>Set a monthly £ limit on any endpoint. The moment projected or actual spend crosses your cap, GhostLink trips the circuit breaker and stops surprise AI or API bills.</p>
+                <h3>1. AI Agent Retry &amp; Context-Bloat Breaker</h3>
+                <p>Detects autonomous LangChain/AutoGen agents stuck in infinite retry storms or monotonic context-window bloat within 60 seconds—tripping the circuit breaker before API credits burn overnight.</p>
             </div>
             <div class="card">
-                <h3>2. Shadow AI &amp; SLA Latency Radar</h3>
-                <p>Detects unapproved OpenAI, Anthropic, and DeepSeek integrations automatically while tracking upstream response times (<code>ms</code>) to flag slow vendor SLAs.</p>
+                <h3>2. Silent LLM Degradation &amp; Refusal Radar</h3>
+                <p>Catches AI endpoints that still return <code>200 OK</code> while silently degrading into empty refusal stubs (<code>&lt;120B</code>) or <code>&gt;4,500ms</code> reasoning stalls that hang worker threads.</p>
             </div>
             <div class="card">
-                <h3>3. 1-Click Terraform &amp; K8s Fix Code</h3>
-                <p>Click <strong>Get Fix</strong> on any offending endpoint to generate copy-paste <code>aws_vpc_endpoint</code> Terraform or Kubernetes <code>NetworkPolicy</code> rules in one second.</p>
+                <h3>3. UK/EU Sovereign AI Data Residency Guard</h3>
+                <p>Toggle <strong>UK/EU Sovereign AI Mode</strong> to detect and block developers accidentally routing sensitive prompts to US AI endpoints instead of UK/EU sovereign regions.</p>
             </div>
         </div>
     </section>
-
-    <!-- INTERACTIVE ROI CALCULATOR -->
     <section id="calculator" class="section">
         <div class="section-header">
-            <h2>Estimate Your Hidden API, AI &amp; NAT Egress Waste</h2>
-            <p>Industry audits show 12%–22% of internal microservice traffic hits deprecated endpoints, runaway AI loops, or unrouted AWS NAT gateways.</p>
+            <h2>Estimate Your Hidden AI Loop, API &amp; NAT Egress Waste</h2>
+            <p>Industry audits show 12%–22% of internal microservice &amp; AI agent traffic hits deprecated endpoints, runaway retry loops, or unrouted AWS NAT gateways.</p>
         </div>
         <div class="calc-box">
             <div>
                 <div class="slider-group">
                     <div class="slider-label">
-                        <span>Monthly Outbound API Calls</span>
+                        <span>Monthly Outbound API &amp; AI Calls</span>
                         <span id="calls-val">50 Million</span>
                     </div>
                     <input type="range" id="calls-slider" min="5" max="500" step="5" value="50">
                 </div>
                 <div class="slider-group">
                     <div class="slider-label">
-                        <span>Estimated Zombie / Redundant Traffic</span>
+                        <span>Estimated Zombie / Redundant Loop Traffic</span>
                         <span id="waste-val">15%</span>
                     </div>
                     <input type="range" id="waste-slider" min="5" max="40" step="1" value="15">
                 </div>
-                <p style="font-size: 13px; color: var(--muted);">*Based on blended AWS/GCP NAT Gateway egress (£0.108/GB), compute overhead, and metered API/LLM inference fees (£0.45 per 1k calls).</p>
+                <p style="font-size: 13px; color: var(--muted);">*Based on blended AWS/GCP NAT Gateway egress, compute overhead, and metered API/LLM inference fees (<span id="roi-rate-note">£0.45</span> per 1k calls).</p>
             </div>
             <div class="roi-result">
                 <div style="font-size: 13px; text-transform: uppercase; letter-spacing: 1px; color: var(--muted);">Projected Annual Savings</div>
@@ -491,119 +407,155 @@
         </div>
     </section>
 
-    <!-- PRICING & PLAN COMPARISON -->
     <section id="pricing" class="section">
         <div class="section-header">
             <h2>Simple, Transparent Annual Licensing</h2>
-            <p>Instant automated key delivery upon checkout. Both tiers include our full zero-PII security core—upgrade to Enterprise for autonomous 24/7 remediation and observability.</p>
+            <p>Instant automated key delivery upon checkout. Both tiers include our full zero-PII security core and uncommon AI agent guardrails.</p>
         </div>
         <div class="pricing-grid">
-            <!-- GROWTH PLAN -->
             <div class="price-card">
                 <h3>Growth Team</h3>
-                <p style="color: var(--muted); font-size: 14px;">Full kernel-level visibility, budget caps &amp; Terraform fix generator for scaling teams.</p>
-                <div class="price">£1,490 <span>/ year</span></div>
+                <p style="color: var(--muted); font-size: 14px;">Full kernel-level visibility, AI loop detection &amp; Terraform fix generator for scaling teams.</p>
+                <div class="price"><span id="price-growth" style="font-size:inherit;color:inherit;font-weight:inherit;">£1,490</span> <span>/ year</span></div>
                 <div class="plan-divider" style="color: var(--muted);">Included Core Capabilities</div>
                 <ul class="features">
                     <li><strong>Up to 3 Production Clusters / Nodes</strong></li>
                     <li>Kernel Transparent Sidecar (<code>iptables</code> + TLS SNI)</li>
-                    <li>Hard Monthly £ Budget Caps &amp; Shadow AI Radar</li>
-                    <li>Upstream Latency (<code>ms</code>) SLA Degradation Tracking</li>
+                    <li>AI Agent Retry-Loop &amp; Silent LLM Degradation Radar</li>
+                    <li>UK/EU Sovereign AI Data Residency Toggle &amp; Budget Caps</li>
                     <li>1-Click Terraform &amp; Kubernetes Fix Code Generator</li>
                     <li>AES-256-GCM Encrypted Storage &amp; Zero-PII Core</li>
                     <li>One-Click CSV &amp; JSON Compliance Audit Exports</li>
                 </ul>
-                <a href="https://buy.stripe.com/8x2bIT8nN1GuetYdk0bo400" class="btn btn-outline" style="width: 100%;">Buy Growth License</a>
+                <a id="buy-growth-btn" href="https://buy.stripe.com/8x2bIT8nN1GuetYdk0bo400" class="btn btn-outline" style="width: 100%;">Buy Growth License</a>
             </div>
 
-            <!-- ENTERPRISE PLAN -->
             <div class="price-card featured">
                 <div class="badge-popular">MOST POPULAR</div>
                 <h3>Enterprise Unlimited</h3>
-                <p style="color: var(--muted); font-size: 14px;">Autonomous 24/7 self-healing budget protection &amp; strict zero-trust compliance.</p>
-                <div class="price">£3,990 <span>/ year</span></div>
+                <p style="color: var(--muted); font-size: 14px;">Autonomous 24/7 self-healing AI loop protection &amp; strict zero-trust compliance.</p>
+                <div class="price"><span id="price-ent" style="font-size:inherit;color:inherit;font-weight:inherit;">£3,990</span> <span>/ year</span></div>
                 <div class="plan-divider">Everything in Growth Team, Plus:</div>
                 <ul class="features">
                     <li><strong>Unlimited Kubernetes Clusters, Nodes &amp; VPCs</strong></li>
-                    <li class="ent-item"><div><strong>Autonomous 24/7 Self-Healing Auto-Quarantine</strong> <span class="ent-pill">Enterprise</span><br><span style="font-size:12.5px;color:var(--muted);">Automatically stops runaway 4xx/5xx loops while your team sleeps.</span></div></li>
-                    <li class="ent-item"><div><strong>Native Prometheus &amp; Grafana <code>/metrics</code> Exporter</strong> <span class="ent-pill">Enterprise</span><br><span style="font-size:12.5px;color:var(--muted);">Stream live £ savings and zombie gauges into Grafana or Datadog.</span></div></li>
+                    <li class="ent-item"><div><strong>Autonomous 24/7 AI Loop &amp; Residency Circuit Breaker</strong> <span class="ent-pill">Enterprise</span><br><span style="font-size:12.5px;color:var(--muted);">Automatically blocks runaway AI retry storms and non-EU AI leaks while you sleep.</span></div></li>
+                    <li class="ent-item"><div><strong>Native Prometheus &amp; Grafana <code>/metrics</code> Exporter</strong> <span class="ent-pill">Enterprise</span><br><span style="font-size:12.5px;color:var(--muted);">Stream live savings, AI loop, and residency gauges into Grafana or Datadog.</span></div></li>
                     <li class="ent-item"><div><strong>Mutual TLS (mTLS) Client-Certificate Admin Auth</strong> <span class="ent-pill">Enterprise</span><br><span style="font-size:12.5px;color:var(--muted);">Require cryptographic client certificates on port 8889 for InfoSec compliance.</span></div></li>
                     <li class="ent-item"><div><strong>HashiCorp Vault &amp; AWS Secrets Manager Support</strong> <span class="ent-pill">Enterprise</span><br><span style="font-size:12.5px;color:var(--muted);">Inject credentials via pre-existing Kubernetes Secrets (<code>existingSecret</code>).</span></div></li>
                 </ul>
-                <a href="https://buy.stripe.com/aFadR17jJgBoadI5Rybo401" class="btn btn-primary" style="width: 100%;">Buy Enterprise License →</a>
+                <a id="buy-ent-btn" href="https://buy.stripe.com/aFadR17jJgBoadI5Rybo401" class="btn btn-primary" style="width: 100%;">Buy Enterprise License →</a>
             </div>
         </div>
 
-        <!-- FULL FEATURE COMPARISON TABLE -->
         <div class="compare-wrapper">
-            <div class="compare-header">Full Feature &amp; Security Comparison</div>
-            <div class="table-scroll">
-                <table class="compare-table">
-                    <thead>
-                        <tr>
-                            <th>Capability / Security Control</th>
-                            <th class="center">Growth (£1,490/yr)</th>
-                            <th class="center" style="color:#60a5fa;">Enterprise (£3,990/yr)</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        <tr>
-                            <td>Production Kubernetes Clusters &amp; VPCs</td>
-                            <td class="center">Up to 3</td>
-                            <td class="center chk-ent">Unlimited</td>
-                        </tr>
-                        <tr>
-                            <td>Kernel-Level Transparent Sidecar (<code>8890</code>/<code>8891</code>) &amp; TLS SNI</td>
-                            <td class="center chk-yes">✓</td>
-                            <td class="center chk-yes">✓</td>
-                        </tr>
-                        <tr>
-                            <td>Hard Monthly £ Budget Caps, Shadow AI &amp; Latency SLA</td>
-                            <td class="center chk-yes">✓</td>
-                            <td class="center chk-yes">✓</td>
-                        </tr>
-                        <tr>
-                            <td>1-Click Terraform &amp; Kubernetes Fix Generator</td>
-                            <td class="center chk-yes">✓</td>
-                            <td class="center chk-yes">✓</td>
-                        </tr>
-                        <tr>
-                            <td>AES-256-GCM Encrypted DB, ECDSA Licensing &amp; Cosign SBOM</td>
-                            <td class="center chk-yes">✓</td>
-                            <td class="center chk-yes">✓</td>
-                        </tr>
-                        <tr>
-                            <td><strong>Autonomous 24/7 Self-Healing Auto-Quarantine</strong></td>
-                            <td class="center chk-no">—</td>
-                            <td class="center chk-ent">✓ Included</td>
-                        </tr>
-                        <tr>
-                            <td><strong>Native Prometheus &amp; Grafana <code>/metrics</code> Exporter</strong></td>
-                            <td class="center chk-no">—</td>
-                            <td class="center chk-ent">✓ Included</td>
-                        </tr>
-                        <tr>
-                            <td><strong>Mutual TLS (mTLS) Client-Certificate Authentication</strong></td>
-                            <td class="center chk-no">—</td>
-                            <td class="center chk-ent">✓ Included</td>
-                        </tr>
-                        <tr>
-                            <td><strong>Vault / AWS Secrets Manager (<code>existingSecret</code>)</strong></td>
-                            <td class="center chk-no">—</td>
-                            <td class="center chk-ent">✓ Included</td>
-                        </tr>
-                    </tbody>
-                </table>
-            </div>
+            <div class="compare-header">Full Feature &amp; AI Governance Comparison</div>
+            <div id="compare-table-mount" class="table-scroll"></div>
         </div>
     </section>
 
     <footer>
-        <p>© 2026 GhostLink Software Ltd. All rights reserved. • Built for DevOps, Platform &amp; FinOps Engineering Teams.</p>
+        <p>© 2026 GhostLink Software Ltd. All rights reserved. • Built for DevOps, AI Engineering &amp; FinOps Teams.</p>
     </footer>
 </div>
-
 <script>
+    const CURRENCY_CONFIG = {
+        GBP: {
+            symbol: "£",
+            rate: 1.0,
+            growthPrice: "£1,490",
+            entPrice: "£3,990",
+            per1kRate: "£0.45",
+            growthLink: "https://stripe.com",
+            entLink: "https://stripe.com"
+        },
+        USD: {
+            symbol: "$",
+            rate: 1.27,
+            growthPrice: "$1,890",
+            entPrice: "$4,990",
+            per1kRate: "$0.57",
+            growthLink: "https://stripe.com",
+            entLink: "https://stripe.com"
+        },
+        EUR: {
+            symbol: "€",
+            rate: 1.17,
+            growthPrice: "€1,750",
+            entPrice: "€4,690",
+            per1kRate: "€0.53",
+            growthLink: "https://stripe.com",
+            entLink: "https://stripe.com"
+        }
+    };
+
+    let activeCurrency = "GBP";
+    let sovereignEuMode = false;
+
+    function fmtMoney(gbpAmount, decimals = 0) {
+        const cfg = CURRENCY_CONFIG[activeCurrency];
+        const converted = gbpAmount * cfg.rate;
+        return cfg.symbol + converted.toLocaleString("en-US", {
+            minimumFractionDigits: decimals,
+            maximumFractionDigits: decimals
+        });
+    }
+
+    function renderCompareTable() {
+        const cfg = CURRENCY_CONFIG[activeCurrency];
+        const rows = [
+            ["Production Kubernetes Clusters &amp; VPCs", "Up to 3", "Unlimited", true],
+            ["Kernel Transparent Sidecar (8890/8891) &amp; TLS SNI", "✓", "✓", false],
+            ["AI Agent Retry-Loop &amp; Silent LLM Degradation Radar", "✓", "✓", false],
+            ["UK/EU Sovereign AI Data Residency Guard &amp; Budget Caps", "✓", "✓", false],
+            ["1-Click Terraform &amp; Kubernetes Fix Generator", "✓", "✓", false],
+            ["AES-256-GCM Encrypted DB, ECDSA Licensing &amp; Cosign SBOM", "✓", "✓", false],
+            ["Autonomous 24/7 AI Loop &amp; Residency Circuit Breaker", "—", "✓ Included", true],
+            ["Native Prometheus &amp; Grafana /metrics Exporter", "—", "✓ Included", true],
+            ["Mutual TLS (mTLS) Client-Certificate Admin Auth", "—", "✓ Included", true],
+            ["Vault / AWS Secrets Manager (existingSecret)", "—", "✓ Included", true]
+        ];
+        const tbl = document.createElement("table");
+        tbl.className = "compare-table";
+        tbl.innerHTML =
+            "<thead><tr><th>Capability / Security Control</th>" +
+            "<th class='center'>Growth (" + cfg.growthPrice + "/yr)</th>" +
+            "<th class='center' style='color:#60a5fa;'>Enterprise (" + cfg.entPrice + "/yr)</th></tr></thead>";
+        const tbody = document.createElement("tbody");
+        rows.forEach(r => {
+            const tr = document.createElement("tr");
+            const c1 = r[1] === "—" ? "chk-no" : (r[1] === "✓" ? "chk-yes" : "");
+            const c2 = r[3] ? "chk-ent" : "chk-yes";
+            tr.innerHTML = "<td>" + r[0] + "</td><td class='center " + c1 + "'>" + r[1] + "</td><td class='center " + c2 + "'>" + r[2] + "</td>";
+            tbody.appendChild(tr);
+        });
+        tbl.appendChild(tbody);
+        const mount = document.getElementById("compare-table-mount");
+        mount.innerHTML = "";
+        mount.appendChild(tbl);
+    }
+
+    function setCurrency(code, btnEl) {
+        activeCurrency = code;
+        document.querySelectorAll(".curr-btn").forEach(b => b.classList.remove("active"));
+        if (btnEl) btnEl.classList.add("active");
+
+        const cfg = CURRENCY_CONFIG[code];
+        document.getElementById("price-growth").textContent = cfg.growthPrice;
+        document.getElementById("price-ent").textContent = cfg.entPrice;
+        document.getElementById("roi-rate-note").textContent = cfg.per1kRate;
+        document.getElementById("buy-growth-btn").href = cfg.growthLink;
+        document.getElementById("buy-ent-btn").href = cfg.entLink;
+
+        document.querySelectorAll(".dyn-money").forEach(el => {
+            const gbpVal = parseFloat(el.dataset.gbp || "0");
+            el.textContent = fmtMoney(gbpVal, 0);
+        });
+
+        renderCompareTable();
+        updateROI();
+        renderSandbox();
+    }
+
     const INITIAL_DATA = [
         {
             id: 0,
@@ -612,52 +564,55 @@
             caller: "support-agent (Python)",
             calls: 14200,
             latencyMs: 840,
-            monthlySpend: 1850,
-            budgetCap: 2000,
+            monthlySpendGbp: 1850,
+            budgetCapGbp: 2000,
             quarantined: false,
-            quarantineReason: "",
+            quarantineType: "",
             shadowAi: true,
-            isDeadZombie: false,
+            isNonEuAi: true,
+            isSilentDegradation: false,
             isNatWaste: false,
             isPlainHttp: false,
-            fixTitle: "AI Cost Guardrail: Kubernetes Egress & Rate Policy (openai.com)",
-            fixCode: `# Apply this NetworkPolicy to restrict 'support-agent' AI inference egress\napiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata:\n  name: limit-support-agent-ai-egress\nspec:\n  podSelector:\n    matchLabels:\n      app: support-agent\n  policyTypes:\n    - Egress`
+            fixTitle: "Sovereign UK/EU AI & Agent Loop Guardrail (openai.com)",
+            fixCode: "# Route 'support-agent' to UK/EU Sovereign AI endpoints (eu-west-2 / europe-west1)\napiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata:\n  name: sovereign-ai-guard-support-agent\nspec:\n  podSelector:\n    matchLabels:\n      app: support-agent\n  policyTypes:\n    - Egress"
         },
         {
             id: 1,
+            endpoint: "https://anthropic.com",
+            category: "AI / LLM Inference",
+            caller: "research-bot (Node.js)",
+            calls: 6400,
+            latencyMs: 5120,
+            monthlySpendGbp: 1400,
+            budgetCapGbp: null,
+            quarantined: false,
+            quarantineType: "",
+            shadowAi: false,
+            isNonEuAi: true,
+            isSilentDegradation: true,
+            isNatWaste: false,
+            isPlainHttp: false,
+            fixTitle: "LLM SLA & Timeout Circuit Breaker (anthropic.com)",
+            fixCode: "# Enforce strict timeout & fallback routing when LLM latency exceeds 4,500ms\napiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata:\n  name: llm-sla-guard-research-bot"
+        },
+        {
+            id: 2,
             endpoint: "https://amazonaws.com",
             category: "AWS NAT Bypass",
             caller: "analytics-etl (Go)",
             calls: 94500,
             latencyMs: 145,
-            monthlySpend: 1600,
-            budgetCap: null,
+            monthlySpendGbp: 1600,
+            budgetCapGbp: null,
             quarantined: false,
-            quarantineReason: "",
+            quarantineType: "",
             shadowAi: false,
-            isDeadZombie: false,
+            isNonEuAi: false,
+            isSilentDegradation: false,
             isNatWaste: true,
             isPlainHttp: false,
             fixTitle: "Terraform Fix: Eliminate AWS NAT Gateway Egress Fees (amazonaws.com)",
-            fixCode: `# Add an AWS VPC Gateway Endpoint so 'analytics-etl' reaches S3 privately (£0/GB NAT fee)\nresource "aws_vpc_endpoint" "ghostlink_s3_fix" {\n  vpc_id            = var.vpc_id\n  service_name      = "com.amazonaws.eu-west-2.s3"\n  vpc_endpoint_type = "Gateway"\n  route_table_ids   = var.private_route_table_ids\n}`
-        },
-        {
-            id: 2,
-            endpoint: "https://billing-v1.internal",
-            category: "REST / SaaS API",
-            caller: "cron-sync (Node.js)",
-            calls: 48200,
-            latencyMs: 2410,
-            monthlySpend: 1150,
-            budgetCap: null,
-            quarantined: true,
-            quarantineReason: "AUTO-QUARANTINED (Spend Stopped)",
-            shadowAi: false,
-            isDeadZombie: true,
-            isNatWaste: false,
-            isPlainHttp: false,
-            fixTitle: "Kubernetes NetworkPolicy: Permanently Block Dead Zombie (billing-v1.internal)",
-            fixCode: `# Drop all outbound zombie traffic from 'cron-sync'\napiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata:\n  name: block-zombie-cron-sync\nspec:\n  podSelector:\n    matchLabels:\n      app: cron-sync\n  policyTypes:\n    - Egress`
+            fixCode: "# Add an AWS VPC Gateway Endpoint so 'analytics-etl' reaches S3 privately\nresource \"aws_vpc_endpoint\" \"ghostlink_s3_fix\" {\n  vpc_id            = var.vpc_id\n  service_name      = \"com.amazonaws.eu-west-2.s3\"\n  vpc_endpoint_type = \"Gateway\"\n  route_table_ids   = var.private_route_table_ids\n}"
         },
         {
             id: 3,
@@ -666,16 +621,17 @@
             caller: "etl-runner (Python)",
             calls: 3100,
             latencyMs: 310,
-            monthlySpend: 0,
-            budgetCap: null,
+            monthlySpendGbp: 0,
+            budgetCapGbp: null,
             quarantined: false,
-            quarantineReason: "",
+            quarantineType: "",
             shadowAi: false,
-            isDeadZombie: false,
+            isNonEuAi: false,
+            isSilentDegradation: false,
             isNatWaste: false,
             isPlainHttp: true,
             fixTitle: "Kubernetes NetworkPolicy: Block Unencrypted HTTP Leak (legacy-partner.io)",
-            fixCode: `# Block cleartext port 80 egress from 'etl-runner'\napiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata:\n  name: block-cleartext-http-etl\nspec:\n  podSelector:\n    matchLabels:\n      app: etl-runner\n  policyTypes:\n    - Egress`
+            fixCode: "# Block cleartext port 80 egress from 'etl-runner'\napiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata:\n  name: block-cleartext-http-etl"
         },
         {
             id: 4,
@@ -684,48 +640,62 @@
             caller: "checkout-api (Python)",
             calls: 128400,
             latencyMs: 190,
-            monthlySpend: 0,
-            budgetCap: null,
+            monthlySpendGbp: 0,
+            budgetCapGbp: null,
             quarantined: false,
-            quarantineReason: "",
+            quarantineType: "",
             shadowAi: false,
-            isDeadZombie: false,
+            isNonEuAi: false,
+            isSilentDegradation: false,
             isNatWaste: false,
             isPlainHttp: false,
-            fixTitle: "Kubernetes NetworkPolicy: Allowlist Verified Payment Gateway (stripe.com)",
-            fixCode: `# Verified healthy payment gateway — no remediation required.`
+            fixTitle: "Verified Payment Gateway (stripe.com)",
+            fixCode: "# Verified healthy payment gateway — no remediation required."
         }
     ];
 
     let sandboxData = JSON.parse(JSON.stringify(INITIAL_DATA));
-    let currentFilter = 'all';
+    let currentFilter = "all";
+
+    function toggleSovereign() {
+        sovereignEuMode = !sovereignEuMode;
+        const btn = document.getElementById("sov-toggle-btn");
+        btn.textContent = "UK/EU Sovereign AI: " + (sovereignEuMode ? "ON" : "OFF");
+        btn.className = sovereignEuMode ? "sb-btn sb-btn-sov-on" : "sb-btn sb-btn-sim";
+        document.getElementById("sb-status-msg").innerHTML = sovereignEuMode
+            ? "<span style='color:#34d399;font-weight:700;'>UK/EU Sovereign AI Mode Enabled!</span> Non-UK/EU AI endpoints are now flagged as Data Residency Violations."
+            : "UK/EU Sovereign AI Mode disabled.";
+        renderSandbox();
+    }
 
     function resetSandbox() {
         sandboxData = JSON.parse(JSON.stringify(INITIAL_DATA));
-        document.getElementById('sb-search').value = '';
+        sovereignEuMode = false;
+        const btn = document.getElementById("sov-toggle-btn");
+        btn.textContent = "UK/EU Sovereign AI: OFF";
+        btn.className = "sb-btn sb-btn-sim";
+        document.getElementById("sb-search").value = "";
         closeFix();
-        document.getElementById('sb-status-msg').innerHTML = 'Sandbox reset. Try clicking <strong>+ Simulate Loop</strong> on OpenAI to trip its £2,000/mo Budget Cap.';
+        document.getElementById("sb-status-msg").innerHTML = "Sandbox reset. Try clicking <strong>UK/EU Sovereign AI: OFF</strong> or <strong>+ Simulate Loop</strong> on OpenAI.";
         renderSandbox();
     }
 
     function setFilter(filter, btnEl) {
         currentFilter = filter;
-        document.querySelectorAll('.sb-filter-btn').forEach(b => b.classList.remove('active'));
-        btnEl.classList.add('active');
+        document.querySelectorAll(".sb-filter-btn").forEach(b => b.classList.remove("active"));
+        btnEl.classList.add("active");
         renderSandbox();
     }
-
     function simulateLoop(id) {
         const item = sandboxData.find(x => x.id === id);
         if (!item) return;
         item.calls += 4500;
-        item.monthlySpend += 420;
-        if (item.budgetCap && item.monthlySpend > item.budgetCap && !item.quarantined) {
+        item.monthlySpendGbp += 420;
+        if (!item.quarantined) {
             item.quarantined = true;
-            item.quarantineReason = `BUDGET CAP TRIPPED (>£${item.budgetCap}/mo)`;
-            document.getElementById('sb-status-msg').innerHTML = `<span style="color:#d2a8ff;font-weight:700;">⚡ Circuit Breaker Tripped!</span> ${item.endpoint} exceeded its £${item.budgetCap}/mo budget cap and was automatically quarantined.`;
-        } else {
-            document.getElementById('sb-status-msg').innerHTML = `Simulated +4,500 calls to <code>${item.endpoint}</code> (Projected spend: £${item.monthlySpend.toLocaleString()}/mo).`;
+            item.quarantineType = "AILOOP";
+            document.getElementById("sb-status-msg").textContent =
+                "AI Agent Loop Breaker Tripped! Detected identical retry storm on " + item.endpoint + " and halted spend immediately.";
         }
         renderSandbox();
     }
@@ -734,10 +704,10 @@
         const item = sandboxData.find(x => x.id === id);
         if (!item) return;
         item.quarantined = !item.quarantined;
-        item.quarantineReason = item.quarantined ? "QUARANTINED (Spend Stopped)" : "";
-        document.getElementById('sb-status-msg').innerHTML = item.quarantined
-            ? `Quarantined <code>${item.endpoint}</code> — returning local 200 OK stubs and halting upstream spend.`
-            : `Released circuit breaker for <code>${item.endpoint}</code>.`;
+        item.quarantineType = item.quarantined ? "MANUAL" : "";
+        document.getElementById("sb-status-msg").textContent = item.quarantined
+            ? "Quarantined " + item.endpoint + " — returning local 200 OK stubs and halting upstream spend."
+            : "Released circuit breaker for " + item.endpoint + ".";
         renderSandbox();
     }
 
@@ -745,115 +715,190 @@
         const item = sandboxData.find(x => x.id === id);
         if (!item) return;
         item.shadowAi = false;
-        document.getElementById('sb-status-msg').innerHTML = `Approved <code>${item.endpoint}</code> as an authorized enterprise AI vendor.`;
+        document.getElementById("sb-status-msg").textContent = "Approved " + item.endpoint + " as an authorized enterprise AI vendor.";
         renderSandbox();
     }
 
     function showFix(id) {
         const item = sandboxData.find(x => x.id === id);
         if (!item) return;
-        document.getElementById('fix-title').textContent = item.fixTitle;
-        document.getElementById('fix-code').textContent = item.fixCode;
-        document.getElementById('fix-drawer').classList.add('open');
+        document.getElementById("fix-title").textContent = item.fixTitle;
+        document.getElementById("fix-code").textContent = item.fixCode;
+        document.getElementById("fix-drawer").classList.add("open");
     }
 
     function closeFix() {
-        document.getElementById('fix-drawer').classList.remove('open');
+        document.getElementById("fix-drawer").classList.remove("open");
     }
 
     function getItemStatus(item) {
-        if (item.quarantined) return { label: item.quarantineReason || "QUARANTINED", cls: "b-purple", isWaste: true };
-        if (item.isDeadZombie) return { label: "DEAD ZOMBIE (100% Failing)", cls: "b-danger", isWaste: true };
-        if (item.isNatWaste) return { label: "NAT EGRESS WASTE (Use VPC Endpoint)", cls: "b-warn", isWaste: true };
-        if (item.shadowAi) return { label: "SHADOW AI (Unapproved Vendor)", cls: "b-warn", isWaste: true };
-        if (item.isPlainHttp) return { label: "SECURITY RISK (Plain HTTP)", cls: "b-danger", isWaste: false };
-        return { label: "HEALTHY", cls: "b-ok", isWaste: false };
+        if (item.quarantined) {
+            const label = item.quarantineType === "AILOOP"
+                ? "AI AGENT LOOP BREAKER (Spend Stopped)"
+                : "QUARANTINED (Spend Stopped)";
+            return { label, cls: "b-purple", isWaste: true, isSec: false };
+        }
+        if (sovereignEuMode && item.isNonEuAi) {
+            return { label: "DATA RESIDENCY VIOLATION (Non-UK/EU AI)", cls: "b-danger", isWaste: true, isSec: true };
+        }
+        if (item.isSilentDegradation) {
+            return { label: "AI SILENT DEGRADATION (92B / 5120ms)", cls: "b-warn", isWaste: true, isSec: false };
+        }
+        if (item.isNatWaste) {
+            return { label: "NAT EGRESS WASTE (Use VPC Endpoint)", cls: "b-warn", isWaste: true, isSec: false };
+        }
+        if (item.shadowAi) {
+            return { label: "SHADOW AI (Unapproved Vendor)", cls: "b-warn", isWaste: true, isSec: false };
+        }
+        if (item.isPlainHttp) {
+            return { label: "SECURITY RISK (Plain HTTP)", cls: "b-danger", isWaste: false, isSec: true };
+        }
+        return { label: "HEALTHY", cls: "b-ok", isWaste: false, isSec: false };
     }
 
     function renderSandbox() {
-        const q = document.getElementById('sb-search').value.trim().toLowerCase();
-        let totalAnnualSavings = 0;
+        const q = document.getElementById("sb-search").value.trim().toLowerCase();
+        let totalAnnualGbp = 0;
         let issueCount = 0;
         let secCount = 0;
 
         sandboxData.forEach(item => {
             const st = getItemStatus(item);
             if (st.isWaste) {
-                totalAnnualSavings += item.monthlySpend * 12;
+                totalAnnualGbp += item.monthlySpendGbp * 12;
                 issueCount++;
             }
-            if (item.isPlainHttp) secCount++;
+            if (st.isSec) secCount++;
         });
 
-        document.getElementById('sb-total-savings').textContent = '£' + totalAnnualSavings.toLocaleString('en-GB', { minimumFractionDigits: 2 });
-        document.getElementById('sb-issue-count').textContent = issueCount;
-        document.getElementById('sb-sec-count').textContent = secCount;
+        document.getElementById("sb-total-savings").textContent = fmtMoney(totalAnnualGbp, 2);
+        document.getElementById("sb-issue-count").textContent = issueCount;
+        document.getElementById("sb-sec-count").textContent = secCount;
 
-        const tbody = document.getElementById('sb-tbody');
-        tbody.innerHTML = '';
+        const tbl = document.createElement("table");
+        tbl.className = "sb-table";
+
+        const thead = document.createElement("thead");
+        const headRow = document.createElement("tr");
+        ["Destination Endpoint & Latency", "Primary Caller", "Calls", "Est. Annual Waste", "Monthly Cap", "Diagnosis", "Live Actions"].forEach(text => {
+            const th = document.createElement("th");
+            th.textContent = text;
+            headRow.appendChild(th);
+        });
+        thead.appendChild(headRow);
+        tbl.appendChild(thead);
+
+        const tbody = document.createElement("tbody");
 
         sandboxData.forEach(item => {
             const st = getItemStatus(item);
-            if (currentFilter === 'waste' && !st.isWaste) return;
-            if (currentFilter === 'ai' && item.category !== 'AI / LLM Inference') return;
-            if (currentFilter === 'security' && !item.isPlainHttp) return;
+            if (currentFilter === "waste" && !st.isWaste) return;
+            if (currentFilter === "ai" && item.category !== "AI / LLM Inference") return;
+            if (currentFilter === "security" && !st.isSec) return;
             if (q && !item.endpoint.toLowerCase().includes(q) && !item.caller.toLowerCase().includes(q)) return;
 
-            const annualStr = st.isWaste ? `£${(item.monthlySpend * 12).toLocaleString('en-GB')}/yr` : '—';
-            const capStr = item.budgetCap ? `£${item.budgetCap.toLocaleString()}/mo` : '<span style="color:#6b7280;">None</span>';
-            const qBtn = item.quarantined
-                ? `<button class="sb-btn sb-btn-rel" onclick="toggleQuarantine(${item.id})">Release</button>`
-                : `<button class="sb-btn sb-btn-q" onclick="toggleQuarantine(${item.id})">Quarantine</button>`;
-            const aiBtn = item.shadowAi
-                ? `<button class="sb-btn sb-btn-sim" onclick="approveAi(${item.id})">Approve AI</button>`
-                : '';
-            const simBtn = item.budgetCap
-                ? `<button class="sb-btn sb-btn-sim" onclick="simulateLoop(${item.id})">+ Simulate Loop</button>`
-                : '';
+            const tr = document.createElement("tr");
 
-            tbody.innerHTML += `<tr>
-                <td style="font-family:monospace;font-size:11.5px;color:#93c5fd;">${item.endpoint}<div style="font-size:10.5px;color:#9ca3af;">${item.category} • ${item.latencyMs}ms avg</div></td>
-                <td><span class="caller-pill">${item.caller}</span></td>
-                <td>${item.calls.toLocaleString()}</td>
-                <td style="color:var(--accent);font-weight:700;">${annualStr}</td>
-                <td>${capStr}</td>
-                <td><span class="pill-badge ${st.cls}">${st.label}</span></td>
-                <td>
-                    <div style="display:flex;gap:5px;flex-wrap:wrap;">
-                        ${simBtn}
-                        ${qBtn}
-                        ${aiBtn}
-                        <button class="sb-btn sb-btn-fix" onclick="showFix(${item.id})">Get Fix</button>
-                    </div>
-                </td>
-            </tr>`;
+            const tdEp = document.createElement("td");
+            tdEp.style.cssText = "font-family:monospace;font-size:11.5px;color:#93c5fd;";
+            tdEp.textContent = item.endpoint;
+            const subDiv = document.createElement("div");
+            subDiv.style.cssText = "font-size:10.5px;color:#9ca3af;";
+            subDiv.textContent = item.category + " • " + item.latencyMs + "ms avg";
+            tdEp.appendChild(subDiv);
+            tr.appendChild(tdEp);
+
+            const tdCaller = document.createElement("td");
+            const callerSpan = document.createElement("span");
+            callerSpan.className = "caller-pill";
+            callerSpan.textContent = item.caller;
+            tdCaller.appendChild(callerSpan);
+            tr.appendChild(tdCaller);
+
+            const tdCalls = document.createElement("td");
+            tdCalls.textContent = item.calls.toLocaleString();
+            tr.appendChild(tdCalls);
+
+            const tdWaste = document.createElement("td");
+            tdWaste.style.cssText = "color:var(--accent);font-weight:700;";
+            tdWaste.textContent = st.isWaste ? fmtMoney(item.monthlySpendGbp * 12) + "/yr" : "—";
+            tr.appendChild(tdWaste);
+
+            const tdCap = document.createElement("td");
+            tdCap.textContent = item.budgetCapGbp ? fmtMoney(item.budgetCapGbp) + "/mo" : "None";
+            tr.appendChild(tdCap);
+
+            const tdDiag = document.createElement("td");
+            const diagSpan = document.createElement("span");
+            diagSpan.className = "pill-badge " + st.cls;
+            diagSpan.textContent = st.label;
+            tdDiag.appendChild(diagSpan);
+            tr.appendChild(tdDiag);
+
+            const tdAct = document.createElement("td");
+            const btnWrap = document.createElement("div");
+            btnWrap.style.cssText = "display:flex;gap:5px;flex-wrap:wrap;";
+
+            if (item.budgetCapGbp) {
+                const simBtn = document.createElement("button");
+                simBtn.className = "sb-btn sb-btn-sim";
+                simBtn.textContent = "+ Simulate Loop";
+                simBtn.onclick = () => simulateLoop(item.id);
+                btnWrap.appendChild(simBtn);
+            }
+
+            const qBtn = document.createElement("button");
+            qBtn.className = item.quarantined ? "sb-btn sb-btn-rel" : "sb-btn sb-btn-q";
+            qBtn.textContent = item.quarantined ? "Release" : "Quarantine";
+            qBtn.onclick = () => toggleQuarantine(item.id);
+            btnWrap.appendChild(qBtn);
+
+            if (item.shadowAi) {
+                const aiBtn = document.createElement("button");
+                aiBtn.className = "sb-btn sb-btn-sim";
+                aiBtn.textContent = "Approve AI";
+                aiBtn.onclick = () => approveAi(item.id);
+                btnWrap.appendChild(aiBtn);
+            }
+
+            const fixBtn = document.createElement("button");
+            fixBtn.className = "sb-btn sb-btn-fix";
+            fixBtn.textContent = "Get Fix";
+            fixBtn.onclick = () => showFix(item.id);
+            btnWrap.appendChild(fixBtn);
+
+            tdAct.appendChild(btnWrap);
+            tr.appendChild(tdAct);
+            tbody.appendChild(tr);
         });
+
+        tbl.appendChild(tbody);
+        const mount = document.getElementById("sb-table-mount");
+        mount.innerHTML = "";
+        mount.appendChild(tbl);
     }
-
-    renderSandbox();
-
-    const callsSlider = document.getElementById('calls-slider');
-    const wasteSlider = document.getElementById('waste-slider');
-    const callsVal = document.getElementById('calls-val');
-    const wasteVal = document.getElementById('waste-val');
-    const savingsOutput = document.getElementById('savings-output');
+    const callsSlider = document.getElementById("calls-slider");
+    const wasteSlider = document.getElementById("waste-slider");
+    const callsVal = document.getElementById("calls-val");
+    const wasteVal = document.getElementById("waste-val");
+    const savingsOutput = document.getElementById("savings-output");
 
     function updateROI() {
         const millions = parseInt(callsSlider.value, 10);
         const wastePct = parseInt(wasteSlider.value, 10) / 100;
 
-        callsVal.textContent = `${millions} Million`;
-        wasteVal.textContent = `${Math.round(wastePct * 100)}%`;
+        callsVal.textContent = millions + " Million";
+        wasteVal.textContent = Math.round(wastePct * 100) + "%";
 
-        const monthlyCalls = millions * 1_000_000;
-        const annualWaste = (monthlyCalls * wastePct / 1000) * 0.45 * 12;
+        const monthlyCalls = millions * 1000000;
+        const annualWasteGbp = (monthlyCalls * wastePct / 1000) * 0.45 * 12;
 
-        savingsOutput.textContent = '£' + Math.round(annualWaste).toLocaleString('en-GB');
+        savingsOutput.textContent = fmtMoney(annualWasteGbp, 0);
     }
 
-    callsSlider.addEventListener('input', updateROI);
-    wasteSlider.addEventListener('input', updateROI);
-    updateROI();
+    callsSlider.addEventListener("input", updateROI);
+    wasteSlider.addEventListener("input", updateROI);
+    setCurrency("GBP", document.querySelector(".curr-btn"));
 </script>
 
 </body>
