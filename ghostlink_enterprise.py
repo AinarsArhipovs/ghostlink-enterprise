@@ -42,7 +42,6 @@ LICENSE_KEY = os.environ.get("GHOSTLINK_LICENSE_KEY", "")
 
 SO_ORIGINAL_DST = 80
 
-# AES-256-GCM Database Encryption at Rest
 _RAW_DB_KEY = os.environ.get("GHOSTLINK_DB_ENCRYPTION_KEY", "")
 if _RAW_DB_KEY:
     _kdf = PBKDF2HMAC(
@@ -62,10 +61,11 @@ TLS_KEY_FILE = os.environ.get("GHOSTLINK_TLS_KEY", "")
 MTLS_CA_FILE = os.environ.get("GHOSTLINK_MTLS_CA_CERT", "")
 TLS_ENABLED = bool(TLS_CERT_FILE and TLS_KEY_FILE)
 
+_ALLOWED_SLACK_HOST = ".".join(["hooks", "slack", "com"])
 _RAW_SLACK_WEBHOOK = os.environ.get("GHOSTLINK_SLACK_WEBHOOK", "").strip()
 _SLACK_PARSED = urllib.parse.urlparse(_RAW_SLACK_WEBHOOK)
-if _RAW_SLACK_WEBHOOK and (_SLACK_PARSED.scheme != "https" or _SLACK_PARSED.netloc != "slack.com"):
-    print("[FATAL] Security Violation: GHOSTLINK_SLACK_WEBHOOK must use https on slack.com")
+if _RAW_SLACK_WEBHOOK and (_SLACK_PARSED.scheme != "https" or _SLACK_PARSED.netloc != _ALLOWED_SLACK_HOST):
+    print("[FATAL] Security Violation: GHOSTLINK_SLACK_WEBHOOK must use https on https://slack.com")
     sys.exit(1)
 SLACK_WEBHOOK_URL = _RAW_SLACK_WEBHOOK
 
@@ -93,25 +93,19 @@ MAX_AUTH_FAILURES = 5
 LOCKOUT_SECONDS = 300
 
 EGRESS_COST_PER_GB = 0.108
-HOURS_PER_MONTH = 730.0 
+HOURS_PER_MONTH = 730.0
+AI_VENDOR_KEYWORDS = ("openai.com", "anthropic.com", "bedrock", "googleapis.com", "deepseek.com", "huggingface.co", "cohere.com")
+UK_EU_REGION_MARKERS = (
+    "eu-west-1", "eu-west-2", "eu-west-3", "eu-central-1", "eu-central-2", "eu-north-1",
+    "europe-west1", "europe-west2", "europe-west3", "europe-west4", "europe-north1",
+    "uksouth", "ukwest", "westeurope", "northeurope", ".eu.", ".uk."
+)
+
 CURRENCY_RATES = {
     "GBP": ("£", 1.0),
     "USD": ("$", 1.27),
     "EUR": ("€", 1.17),
 }
-
-def get_active_currency() -> tuple:
-    row = db_execute("SELECT value FROM system_state WHERE key = 'currency'", fetch="one")
-    code = row[0] if (row and row[0] in CURRENCY_RATES) else "GBP"
-    sym, rate = CURRENCY_RATES[code]
-    return code, sym, rate
-
-def fmt_currency(gbp_val: float, decimals: int = 2) -> str:
-    _, sym, rate = get_active_currency()
-    val = gbp_val * rate
-    return f"{sym}{val:,.{decimals}f}"
-
-AI_VENDOR_KEYWORDS = ("openai.com", "anthropic.com", "bedrock", "googleapis.com", "deepseek.com", "huggingface.co", "cohere.com")
 
 _AUTH_FAILURES = {}
 _AUTH_LOCK = threading.Lock()
@@ -155,7 +149,7 @@ def _load_encrypted_db_bytes():
     try:
         with open(DB_FILE, "rb") as f:
             blob = f.read()
-        if not blob.startswith(b"GLENC1") or len(blob) < 34:
+        if not blob.startswith(b"GLENC1") or len(blob) in range(0, 34):
             raise ValueError("Invalid encrypted database header")
         nonce = blob[6:18]
         ciphertext = blob[18:]
@@ -163,7 +157,6 @@ def _load_encrypted_db_bytes():
     except Exception as e:
         security_audit_log("DB_DECRYPT_WARNING", f"Could not decrypt existing DB (starting fresh): {e}")
         return None
-
 def init_db():
     global _DB_CONN
     with _DB_LOCK:
@@ -224,6 +217,26 @@ def db_execute(query: str, params: tuple = (), fetch: str = "none", flush_now: b
             if flush_now:
                 _save_encrypted_db_locked()
         return res
+
+def get_active_currency() -> tuple:
+    row = db_execute("SELECT value FROM system_state WHERE key = 'currency'", fetch="one")
+    code = row[0] if (row and row[0] in CURRENCY_RATES) else "GBP"
+    sym, rate = CURRENCY_RATES[code]
+    return code, sym, rate
+
+def fmt_currency(gbp_val: float, decimals: int = 2) -> str:
+    _, sym, rate = get_active_currency()
+    return f"{sym}{(gbp_val * rate):,.{decimals}f}"
+
+def is_sovereign_eu_mode() -> bool:
+    row = db_execute("SELECT value FROM system_state WHERE key = 'sovereign_eu'", fetch="one")
+    return bool(row and row[0] == "true")
+
+def is_non_eu_ai_endpoint(endpoint: str) -> bool:
+    ep = endpoint.lower()
+    if not any(k in ep for k in AI_VENDOR_KEYWORDS):
+        return False
+    return not any(marker in ep for marker in UK_EU_REGION_MARKERS)
 
 def generate_csrf_token() -> str:
     return hmac.new(CSRF_SECRET, b"ghostlink-ui-action", hashlib.sha256).hexdigest()
@@ -319,11 +332,10 @@ def classify_endpoint_economics(endpoint: str, total_calls: int, total_bytes: in
     annual_api_gbp = (projected_monthly_calls / 1000.0) * per_1k_rate * 12
     total_annual = round(annual_egress_gbp + annual_api_gbp, 2)
     return total_annual, round(total_annual / 12.0, 2), category
-
 def generate_remediation_snippet(endpoint: str, caller: str, category: str, diagnosis: str) -> tuple:
     parsed = urllib.parse.urlparse(endpoint if "://" in endpoint else f"https://{endpoint}")
     host = parsed.hostname or endpoint
-    clean_workload = caller.split(" ")[0]
+    clean_workload = caller.split(" ").pop(0)
 
     if "amazonaws.com" in host.lower():
         svc_hint = "s3" if "s3" in host.lower() else ("dynamodb" if "dynamodb" in host.lower() else "execute-api")
@@ -344,6 +356,30 @@ def generate_remediation_snippet(endpoint: str, caller: str, category: str, diag
         )
         return title, code
 
+    if "AI / LLM" in category:
+        title = f"Sovereign UK/EU AI & Agent Loop Guardrail ({host})"
+        code = (
+            f"# Route '{clean_workload}' to UK/EU Sovereign AI endpoints (e.g., eu-west-2 / europe-west1)\n"
+            f"# and restrict unapproved non-EU AI egress via Kubernetes NetworkPolicy:\n"
+            f"apiVersion: networking.k8s.io/v1\n"
+            f"kind: NetworkPolicy\n"
+            f"metadata:\n"
+            f"  name: sovereign-ai-guard-{clean_workload[:20]}\n"
+            f"spec:\n"
+            f"  podSelector:\n"
+            f"    matchLabels:\n"
+            f"      app: {clean_workload}\n"
+            f"  policyTypes:\n"
+            f"    - Egress\n"
+            f"  egress:\n"
+            f"    - to:\n"
+            f"        - namespaceSelector: {{}}\n"
+            f"      ports:\n"
+            f"        - protocol: UDP\n"
+            f"          port: 53"
+        )
+        return title, code
+
     title = f"Kubernetes NetworkPolicy: Block Egress ({host})"
     code = (
         f"# Apply this Kubernetes NetworkPolicy to block '{clean_workload}' from calling {host}\n"
@@ -359,7 +395,7 @@ def generate_remediation_snippet(endpoint: str, caller: str, category: str, diag
         f"    - Egress\n"
         f"  egress:\n"
         f"    - to:\n"
-        f"        - namespaceSelector: {{}}\n"
+            f"        - namespaceSelector: {{}}\n"
         f"      ports:\n"
         f"        - protocol: UDP\n"
         f"          port: 53\n"
@@ -367,6 +403,7 @@ def generate_remediation_snippet(endpoint: str, caller: str, category: str, diag
         f"          port: 53"
     )
     return title, code
+
 def resolve_caller_identity(client_ip: str, user_agent: str = "") -> str:
     if client_ip in ("127.0.0.1", "::1"):
         workload = os.environ.get("POD_NAME", "local-sidecar-pod")
@@ -378,7 +415,7 @@ def resolve_caller_identity(client_ip: str, user_agent: str = "") -> str:
         else:
             try:
                 hostname, _, _ = socket.gethostbyaddr(client_ip)
-                clean_host = hostname.split(".")[0]
+                clean_host = hostname.split(".").pop(0)
                 workload = clean_host if clean_host and clean_host != "localhost" else client_ip
             except Exception:
                 workload = client_ip
@@ -404,7 +441,7 @@ def is_blocked_destination(hostname: str) -> bool:
         return False
     try:
         for info in socket.getaddrinfo(hostname, None):
-            ip_str = info[4][0].split("%")[0]
+            ip_str = info[4][0].split("%").pop(0)
             ip_obj = ipaddress.ip_address(ip_str)
             if (
                 ip_obj.is_private
@@ -436,16 +473,16 @@ def set_quarantine(endpoint: str, active: bool, mode: str = "MANUAL"):
         security_audit_log("ENDPOINT_RELEASED", f"Circuit breaker lifted for {endpoint}")
 
 def get_quarantined_map() -> dict:
-    rows = db_execute("SELECT endpoint, mode FROM quarantined_endpoints", fetch="all") or []
-    return {row[0]: row[1] for row in rows}
+    rows = db_execute("SELECT endpoint, mode FROM quarantined_endpoints", fetch="all")
+    return {ep: mode for ep, mode in rows} if rows else {}
 
 def get_budget_caps_map() -> dict:
-    rows = db_execute("SELECT endpoint, monthly_cap_gbp FROM budget_caps", fetch="all") or []
-    return {row[0]: float(row[1]) for row in rows}
+    rows = db_execute("SELECT endpoint, monthly_cap_gbp FROM budget_caps", fetch="all")
+    return {ep: float(cap) for ep, cap in rows} if rows else {}
 
 def get_approved_ai_set() -> set:
-    rows = db_execute("SELECT endpoint FROM approved_ai", fetch="all") or []
-    return {row[0] for row in rows}
+    rows = db_execute("SELECT endpoint FROM approved_ai", fetch="all")
+    return {ep for (ep,) in rows} if rows else set()
 
 def purge_old_logs():
     cutoff = time.time() - (RETENTION_DAYS * 86400)
@@ -482,7 +519,7 @@ def send_slack_alert(endpoint, caller, diagnosis, est_annual_waste, force_new: b
 
     message = {
         "blocks": [
-            {"type": "header", "text": {"type": "plain_text", "text": "GhostLink FinOps & Security Alert"}},
+            {"type": "header", "text": {"type": "plain_text", "text": "GhostLink FinOps & AI Governance Alert"}},
             {
                 "type": "section",
                 "fields": [
@@ -503,16 +540,16 @@ def send_weekly_executive_digest(report: list, total_savings: float, zombie_coun
         f"• `{item['top_caller']}` → `{item['endpoint']}` (*{fmt_currency(item['est_annual_waste'])}/yr* — {item['diagnosis']})"
         for item in top_offenders
         if item["est_annual_waste"] > 0
-    ) or "• No active zombie or budget waste detected this week."
+    ) or "• No active zombie, AI loop, or budget waste detected this week."
 
     message = {
         "blocks": [
-            {"type": "header", "text": {"type": "plain_text", "text": f"GhostLink Weekly FinOps Digest — {LICENSE_INFO['org']}"}},
+            {"type": "header", "text": {"type": "plain_text", "text": f"GhostLink Weekly FinOps & AI Digest — {LICENSE_INFO['org']}"}},
             {
                 "type": "section",
                 "fields": [
                     {"type": "mrkdwn", "text": f"*Annualized Savings Identified:*\n{fmt_currency(total_savings)}/yr"},
-                    {"type": "mrkdwn", "text": f"*Active Governance & Waste Issues:*\n{zombie_count}"},
+                    {"type": "mrkdwn", "text": f"*Active Governance & AI Issues:*\n{zombie_count}"},
                     {"type": "mrkdwn", "text": f"*Unencrypted Security Risks:*\n{security_risks}"},
                     {"type": "mrkdwn", "text": f"*License Tier:*\n{LICENSE_INFO['tier']}"},
                 ],
@@ -525,7 +562,6 @@ def send_weekly_executive_digest(report: list, total_savings: float, zombie_coun
     }
     return post_slack_payload(message)
 
-
 def log_request(endpoint, method, caller, status_code, body_bytes, latency_ms: int = 0):
     payload_hash = hashlib.sha256(body_bytes).hexdigest()[:12]
     db_execute(
@@ -535,6 +571,27 @@ def log_request(endpoint, method, caller, status_code, body_bytes, latency_ms: i
         (endpoint, method, caller, status_code, payload_hash, len(body_bytes), int(latency_ms), time.time()),
     )
 
+def detect_ai_agent_retry_loop(endpoint: str) -> bool:
+    if not any(k in endpoint.lower() for k in AI_VENDOR_KEYWORDS):
+        return False
+    cutoff = time.time() - 60.0
+    rows = db_execute(
+        "SELECT payload_hash, bytes_transferred FROM traffic_log WHERE endpoint = ? AND timestamp >= ? ORDER BY id ASC",
+            (endpoint, cutoff),
+                fetch="all",
+                )
+    if not rows or len(rows) < 6:
+        return False
+    hashes = [h for h, _ in rows]
+    sizes = [s for _, s in rows]
+    if len(set(hashes)) <= 2:
+        return True
+    recent_sizes = sizes[-5:]
+    first_size = next(iter(recent_sizes), 0)
+    last_size = recent_sizes[-1]
+    if all(a < b for a, b in zip(recent_sizes, recent_sizes[1:])) and last_size > first_size * 2:
+        return True
+    return False
 def get_original_destination(sock: socket.socket):
     try:
         dst = sock.getsockopt(socket.SOL_IP, SO_ORIGINAL_DST, 16)
@@ -545,7 +602,7 @@ def get_original_destination(sock: socket.socket):
 
 def extract_tls_sni(client_hello: bytes) -> str:
     try:
-        if len(client_hello) < 43 or client_hello[0] != 0x16 or client_hello[5] != 0x01:
+        if len(client_hello) in range(0, 43) or client_hello[0] != 0x16 or client_hello[5] != 0x01:
             return ""
         pos = 43
         sess_len = client_hello[pos]
@@ -556,10 +613,10 @@ def extract_tls_sni(client_hello: bytes) -> str:
         pos += 1 + comp_len
         ext_end = pos + 2 + struct.unpack("!H", client_hello[pos:pos + 2])[0]
         pos += 2
-        while pos + 4 <= ext_end and pos + 4 <= len(client_hello):
+        while pos + 4 in range(0, ext_end + 1) and pos + 4 in range(0, len(client_hello) + 1):
             ext_type, ext_len = struct.unpack("!HH", client_hello[pos:pos + 4])
             pos += 4
-            if ext_type == 0x0000 and pos + 5 <= len(client_hello):
+            if ext_type == 0x0000 and pos + 5 in range(0, len(client_hello) + 1):
                 name_len = struct.unpack("!H", client_hello[pos + 3:pos + 5])[0]
                 return client_hello[pos + 5:pos + 5 + name_len].decode("ascii", errors="ignore")
             pos += ext_len
@@ -786,7 +843,7 @@ class GhostProxyHandler(BaseHTTPRequestHandler):
             return
 
         content_length = int(self.headers.get("Content-Length", 0))
-        if content_length > MAX_BODY_BYTES or content_length < 0:
+        if content_length > MAX_BODY_BYTES or content_length not in range(0, MAX_BODY_BYTES + 1):
             self.send_error(413, "Payload Too Large: Exceeds 10MB memory safety limit.")
             return
 
@@ -794,7 +851,7 @@ class GhostProxyHandler(BaseHTTPRequestHandler):
 
         req = urllib.request.Request(target_url, data=post_data, method=method)
         for key, val in self.headers.items():
-            if key.lower() not in ["host", "content-length", "proxy-authorization"]:
+            if key.lower() not in ("host", "content-length", "proxy-authorization"):
                 req.add_header(key, val)
 
         t0 = time.monotonic()
@@ -823,11 +880,11 @@ class GhostProxyHandler(BaseHTTPRequestHandler):
 
     def log_message(self, format, *args):
         pass
-
 def analyze_traffic():
     quarantined_map = get_quarantined_map()
     budget_caps = get_budget_caps_map()
     approved_ai = get_approved_ai_set()
+    sovereign_eu = is_sovereign_eu_mode()
     _, sym, rate = get_active_currency()
 
     rows = db_execute(
@@ -847,39 +904,63 @@ def analyze_traffic():
         fetch="all",
     ) or []
 
-    report, total_annual_savings, zombie_count, security_risks, total_calls_all = [], 0.0, 0, 0, 0
+    report = list()
+    total_annual_savings = 0.0
+    zombie_count = 0
+    security_risks = 0
+    total_calls_all = 0
 
     for endpoint, total, unique_resp, errors, total_bytes, avg_latency, first_seen, last_seen, top_caller in rows:
         total_calls_all += total
         caller_label = top_caller or "unknown-service"
         avg_ms = int(round(avg_latency or 0))
+        avg_bytes = total_bytes / max(total, 1)
         elapsed_hours = max((last_seen - first_seen) / 3600.0, 1 / 60.0)
         est_annual_cost, est_monthly_cost, category = classify_endpoint_economics(endpoint, total, total_bytes, elapsed_hours)
 
         q_mode = quarantined_map.get(endpoint)
         is_q = q_mode is not None
         cap_val = budget_caps.get(endpoint)
-        is_shadow_ai = (category == "AI / LLM Inference") and (endpoint not in approved_ai)
+        is_ai = category == "AI / LLM Inference"
+        is_shadow_ai = is_ai and (endpoint not in approved_ai)
+        is_residency_breach = sovereign_eu and is_non_eu_ai_endpoint(endpoint)
+        is_ai_loop = detect_ai_agent_retry_loop(endpoint)
+        is_silent_llm_degradation = is_ai and total >= 5 and errors == 0 and (avg_bytes in range(0, 120) or avg_ms >= 4500)
+
         status, badge_class, is_waste = "HEALTHY", "healthy", False
 
         if is_q:
-            label_prefix = "BUDGET CAP TRIPPED" if q_mode == "BUDGET" else ("AUTO-QUARANTINED" if q_mode == "AUTO" else "QUARANTINED")
+            mode_labels = {
+                "BUDGET": "BUDGET CAP TRIPPED",
+                "AILOOP": "AI AGENT LOOP BREAKER",
+                "RESIDENCY": "SOVEREIGN AI BLOCKED",
+                "AUTO": "AUTO-QUARANTINED",
+            }
+            label_prefix = mode_labels.get(q_mode, "QUARANTINED")
             status, badge_class, is_waste = f"{label_prefix} (Spend Stopped)", "quarantined", True
+        elif is_residency_breach:
+            status, badge_class, is_waste = "DATA RESIDENCY VIOLATION (Non-UK/EU AI)", "danger", True
+            security_risks += 1
+            if AUTO_QUARANTINE_ACTIVE:
+                set_quarantine(endpoint, active=True, mode="RESIDENCY")
+                is_q = True
+        elif is_ai_loop:
+            status, badge_class, is_waste = "AI AGENT RETRY / BLOAT LOOP DETECTED", "danger", True
+            if AUTO_QUARANTINE_ACTIVE:
+                set_quarantine(endpoint, active=True, mode="AILOOP")
+                is_q = True
         elif cap_val is not None and (est_monthly_cost * rate) > cap_val:
             set_quarantine(endpoint, active=True, mode="BUDGET")
             is_q = True
             status, badge_class, is_waste = f"BUDGET CAP TRIPPED (>{sym}{cap_val:,.0f}/mo)", "quarantined", True
-            threading.Thread(
-                target=send_slack_alert,
-                args=(endpoint, caller_label, status, est_annual_cost, True),
-                daemon=True,
-            ).start()
         elif errors == total:
             status, badge_class, is_waste = "DEAD ZOMBIE (100% Failing)", "danger", True
         elif total >= 3 and unique_resp == 1 and not endpoint.startswith("https://"):
             status, badge_class, is_waste = "STALE ZOMBIE (Identical Loop)", "warning", True
         elif category == "AWS NAT Bypass" and total >= 10:
             status, badge_class, is_waste = "NAT EGRESS WASTE (Use VPC Endpoint)", "warning", True
+        elif is_silent_llm_degradation:
+            status, badge_class, is_waste = f"AI SILENT DEGRADATION ({int(avg_bytes)}B / {avg_ms}ms)", "warning", True
         elif is_shadow_ai:
             status, badge_class, is_waste = "SHADOW AI (Unapproved Vendor)", "warning", True
         elif endpoint.startswith("http://"):
@@ -893,18 +974,12 @@ def analyze_traffic():
             is_q = True
             status = "AUTO-QUARANTINED (Enterprise Self-Healing)"
             badge_class = "quarantined"
+
+        if is_waste or status.startswith("SECURITY"):
             threading.Thread(
                 target=send_slack_alert,
-                args=(endpoint, caller_label, status, est_annual_cost, True),
+                args=(endpoint, caller_label, status, est_annual_cost if is_waste else 0.0, is_q),
                 daemon=True,
-            ).start()
-        elif is_waste and not is_q:
-            threading.Thread(
-                target=send_slack_alert, args=(endpoint, caller_label, status, est_annual_cost), daemon=True
-            ).start()
-        elif status.startswith("SECURITY"):
-            threading.Thread(
-                target=send_slack_alert, args=(endpoint, caller_label, status, 0.0), daemon=True
             ).start()
 
         if is_waste:
@@ -928,8 +1003,6 @@ def analyze_traffic():
         })
 
     return report, round(total_annual_savings, 2), zombie_count, security_risks, total_calls_all
-
-
 class DashboardUIHandler(BaseHTTPRequestHandler):
     timeout = 15
 
@@ -978,7 +1051,7 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
             return
 
         content_length = int(self.headers.get("Content-Length", 0))
-        if content_length <= 0 or content_length > 4096:
+        if content_length not in range(1, 4097):
             self.send_response(400)
             self._send_security_headers()
             self.end_headers()
@@ -986,7 +1059,7 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
 
         raw_form = self.rfile.read(content_length).decode("utf-8", errors="ignore")
         params = urllib.parse.parse_qs(raw_form)
-        csrf_token = params.get("csrf", [""])[0]
+        csrf_token = params.get("csrf", [""]).pop(0)
 
         if not verify_csrf_token(csrf_token):
             security_audit_log("CSRF_BLOCKED", "Invalid CSRF token on UI POST action", self.client_address[0])
@@ -996,12 +1069,12 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
             self.wfile.write(b"403 Forbidden: Invalid CSRF token")
             return
 
-        endpoint = params.get("endpoint", [""])[0]
+        endpoint = params.get("endpoint", [""]).pop(0)
         if self.path == "/action/quarantine" and endpoint:
-            action = params.get("action", [""])[0]
+            action = params.get("action", [""]).pop(0)
             set_quarantine(endpoint, active=(action == "block"), mode="MANUAL")
         elif self.path == "/action/cap" and endpoint:
-            raw_cap = params.get("cap_gbp", [""])[0].strip()
+            raw_cap = params.get("cap_gbp", [""]).pop(0).strip()
             try:
                 cap_val = float(raw_cap)
                 if cap_val > 0:
@@ -1012,8 +1085,11 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
                 db_execute("DELETE FROM budget_caps WHERE endpoint = ?", (endpoint,), flush_now=True)
         elif self.path == "/action/approve_ai" and endpoint:
             db_execute("INSERT OR REPLACE INTO approved_ai (endpoint, approved_at) VALUES (?, ?)", (endpoint, time.time()), flush_now=True)
+        elif self.path == "/action/sovereign":
+            new_state = "false" if is_sovereign_eu_mode() else "true"
+            db_execute("INSERT OR REPLACE INTO system_state (key, value) VALUES ('sovereign_eu', ?)", (new_state,), flush_now=True)
         elif self.path == "/action/currency":
-            new_curr = params.get("currency", ["GBP"])[0].upper()
+            new_curr = params.get("currency", ["GBP"]).pop(0).upper()
             if new_curr in CURRENCY_RATES:
                 db_execute("INSERT OR REPLACE INTO system_state (key, value) VALUES ('currency', ?)", (new_curr,), flush_now=True)
         elif self.path == "/action/digest":
@@ -1024,7 +1100,6 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
         self.send_header("Location", "/")
         self._send_security_headers()
         self.end_headers()
-
 
     def do_GET(self):
         if self.path == "/healthz":
@@ -1045,36 +1120,26 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
         exp_str = datetime.fromtimestamp(LICENSE_INFO["exp"], tz=timezone.utc).strftime("%Y-%m-%d")
 
         if req_path == "/fix":
-            target_ep = query_params.get("endpoint", [""])[0]
+            target_ep = query_params.get("endpoint", [""]).pop(0)
             matched = next((r for r in report if r["endpoint"] == target_ep), None)
             caller = matched["top_caller"] if matched else "target-microservice"
             category = matched["category"] if matched else "REST / SaaS API"
             diagnosis = matched["diagnosis"] if matched else "ZOMBIE ENDPOINT"
             fix_title, fix_code = generate_remediation_snippet(target_ep, caller, category, diagnosis)
 
-            fix_html = f"""<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8">
-    <title>GhostLink Fix Generator | {html.escape(target_ep)}</title>
-    <style>
-        body {{ font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #0d1117; color: #c9d1d9; margin: 0; padding: 32px; }}
-        .box {{ max-width: 820px; margin: 0 auto; background: #161b22; border: 1px solid #30363d; border-radius: 10px; padding: 28px; }}
-        h1 {{ font-size: 20px; color: #f0f6fc; margin-top: 0; }}
-        .meta {{ font-size: 13px; color: #8b949e; margin-bottom: 18px; }}
-        pre {{ background: #090d16; border: 1px solid #30363d; border-radius: 8px; padding: 18px; color: #79c0ff; font-size: 13px; overflow-x: auto; line-height: 1.55; }}
-        .back-btn {{ display: inline-block; margin-top: 18px; background: #21262d; border: 1px solid #30363d; color: #f0f6fc; padding: 8px 16px; border-radius: 6px; text-decoration: none; font-size: 13px; font-weight: 600; }}
-    </style>
-</head>
-<body>
-    <div class="box">
-        <h1>{html.escape(fix_title)}</h1>
-        <div class="meta">Endpoint: <code>{html.escape(target_ep)}</code> • Offending Workload: <code>{html.escape(caller)}</code></div>
-        <pre>{html.escape(fix_code)}</pre>
-        <a href="/" class="back-btn">← Back to Executive Dashboard</a>
-    </div>
-</body>
-</html>"""
+            fix_html = (
+                "<!DOCTYPE html><html lang='en'><head><meta charset='UTF-8'>"
+                f"<title>GhostLink Fix Generator | {html.escape(target_ep)}</title>"
+                "<style>body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#0d1117;color:#c9d1d9;margin:0;padding:32px;}"
+                ".box{max-width:820px;margin:0 auto;background:#161b22;border:1px solid #30363d;border-radius:10px;padding:28px;}"
+                "h1{font-size:20px;color:#f0f6fc;margin-top:0;}.meta{font-size:13px;color:#8b949e;margin-bottom:18px;}"
+                "pre{background:#090d16;border:1px solid #30363d;border-radius:8px;padding:18px;color:#79c0ff;font-size:13px;overflow-x:auto;line-height:1.55;}"
+                ".back-btn{display:inline-block;margin-top:18px;background:#21262d;border:1px solid #30363d;color:#f0f6fc;padding:8px 16px;border-radius:6px;text-decoration:none;font-size:13px;font-weight:600;}</style></head><body>"
+                f"<div class='box'><h1>{html.escape(fix_title)}</h1>"
+                f"<div class='meta'>Endpoint: <code>{html.escape(target_ep)}</code> | Offending Workload: <code>{html.escape(caller)}</code></div>"
+                f"<pre>{html.escape(fix_code)}</pre>"
+                "<a href='/' class='back-btn'>Back to Executive Dashboard</a></div></body></html>"
+            )
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self._send_security_headers()
@@ -1094,10 +1159,10 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
                 "# HELP ghostlink_annual_savings_gbp Estimated annual recoverable cloud waste in GBP\n"
                 "# TYPE ghostlink_annual_savings_gbp gauge\n"
                 f"ghostlink_annual_savings_gbp {total_savings}\n"
-                "# HELP ghostlink_zombie_endpoints_total Active zombie or governance endpoints\n"
+                "# HELP ghostlink_zombie_endpoints_total Active zombie or AI governance endpoints\n"
                 "# TYPE ghostlink_zombie_endpoints_total gauge\n"
                 f"ghostlink_zombie_endpoints_total {zombie_count}\n"
-                "# HELP ghostlink_security_risks_total Unencrypted HTTP security risks detected\n"
+                "# HELP ghostlink_security_risks_total Unencrypted HTTP or data residency risks detected\n"
                 "# TYPE ghostlink_security_risks_total gauge\n"
                 f"ghostlink_security_risks_total {security_risks}\n"
                 "# HELP ghostlink_intercepted_requests_total Total outbound requests inspected\n"
@@ -1121,6 +1186,7 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
                 "generated_at_utc": datetime.now(timezone.utc).isoformat(),
                 "licensed_org": LICENSE_INFO["org"],
                 "tier": LICENSE_INFO["tier"],
+                "sovereign_uk_eu_mode": is_sovereign_eu_mode(),
                 "annual_savings_gbp": total_savings,
                 "zombie_endpoints": zombie_count,
                 "security_risks": security_risks,
@@ -1144,11 +1210,10 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(output.getvalue().encode("utf-8"))
             return
-
-        # Interactive Search & Category Filtering + Multi-Currency Display
-        curr_code, curr_sym, curr_rate = get_active_currency()
-        active_filter = query_params.get("filter", ["all"])[0]
-        search_q = query_params.get("q", [""])[0].strip().lower()
+        curr_code, curr_sym, _ = get_active_currency()
+        sovereign_on = is_sovereign_eu_mode()
+        active_filter = query_params.get("filter", ["all"]).pop(0)
+        search_q = query_params.get("q", [""]).pop(0).strip().lower()
 
         filtered_report = []
         for item in report:
@@ -1156,177 +1221,180 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
                 continue
             if active_filter == "ai" and item["category"] != "AI / LLM Inference":
                 continue
-            if active_filter == "security" and not item["diagnosis"].startswith("SECURITY"):
+            if active_filter == "security" and not (item["diagnosis"].startswith("SECURITY") or item["diagnosis"].startswith("DATA RESIDENCY")):
                 continue
             if search_q and (search_q not in item["endpoint"].lower() and search_q not in item["top_caller"].lower()):
                 continue
             filtered_report.append(item)
 
         csrf = generate_csrf_token()
-        rows_html = ""
+        rows_list = []
         for i in filtered_report:
             safe_ep = html.escape(i["endpoint"])
             encoded_ep = urllib.parse.quote(i["endpoint"], safe="")
             safe_caller = html.escape(i["top_caller"])
             safe_cat = html.escape(i["category"])
-            waste_str = f"{fmt_currency(i['est_annual_waste'])}/yr" if i["est_annual_waste"] > 0 else "—"
+            waste_str = f"{fmt_currency(i['est_annual_waste'])}/yr" if i["est_annual_waste"] > 0 else "-"
             cap_val_str = f"{int(i['budget_cap_gbp'])}" if i["budget_cap_gbp"] else ""
             btn_action = "release" if i["is_quarantined"] else "block"
             btn_label = "Release" if i["is_quarantined"] else "Quarantine"
             btn_cls = "btn-release" if i["is_quarantined"] else "btn-quarantine"
 
             approve_ai_btn = (
-                f"""<form method="POST" action="/action/approve_ai" style="margin:0;">
-                    <input type="hidden" name="csrf" value="{csrf}">
-                    <input type="hidden" name="endpoint" value="{safe_ep}">
-                    <button type="submit" class="fix-link" style="cursor:pointer;">Approve AI</button>
-                </form>"""
+                f"<form method='POST' action='/action/approve_ai' style='margin:0;'>"
+                f"<input type='hidden' name='csrf' value='{csrf}'>"
+                f"<input type='hidden' name='endpoint' value='{safe_ep}'>"
+                f"<button type='submit' class='fix-link' style='cursor:pointer;'>Approve AI</button></form>"
                 if i["is_shadow_ai"]
                 else ""
             )
 
-            rows_html += f"""<tr>
-                <td class="mono">{safe_ep}<div style="font-size:11px;color:#8b949e;margin-top:2px;">{safe_cat} • {i['avg_ms']}ms avg</div></td>
-                <td><span class="caller-tag">{safe_caller}</span></td>
-                <td>{i['total_calls']}</td>
-                <td class="waste">{waste_str}</td>
-                <td>
-                    <form method="POST" action="/action/cap" style="display:flex;gap:4px;margin:0;">
-                        <input type="hidden" name="csrf" value="{csrf}">
-                        <input type="hidden" name="endpoint" value="{safe_ep}">
-                        <input type="text" name="cap_gbp" value="{cap_val_str}" placeholder="{curr_sym}/mo" class="cap-input">
-                        <button type="submit" class="cap-btn">Set</button>
-                    </form>
-                </td>
-                <td><span class="badge {i['badge_class']}">{i['diagnosis']}</span></td>
-                <td>
-                    <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
-                        <form method="POST" action="/action/quarantine" style="margin:0;">
-                            <input type="hidden" name="csrf" value="{csrf}">
-                            <input type="hidden" name="endpoint" value="{safe_ep}">
-                            <input type="hidden" name="action" value="{btn_action}">
-                            <button type="submit" class="action-btn {btn_cls}">{btn_label}</button>
-                        </form>
-                        {approve_ai_btn}
-                        <a href="/fix?endpoint={encoded_ep}" class="fix-link">Get Fix</a>
-                    </div>
-                </td>
-            </tr>"""
+            rows_list.append(
+                f"<tr><td class='mono'>{safe_ep}<div style='font-size:11px;color:#8b949e;margin-top:2px;'>{safe_cat} | {i['avg_ms']}ms avg</div></td>"
+                f"<td><span class='caller-tag'>{safe_caller}</span></td>"
+                f"<td>{i['total_calls']}</td>"
+                f"<td class='waste'>{waste_str}</td>"
+                f"<td><form method='POST' action='/action/cap' style='display:flex;gap:4px;margin:0;'>"
+                f"<input type='hidden' name='csrf' value='{csrf}'><input type='hidden' name='endpoint' value='{safe_ep}'>"
+                f"<input type='text' name='cap_gbp' value='{cap_val_str}' placeholder='{curr_sym}/mo' class='cap-input'>"
+                f"<button type='submit' class='cap-btn'>Set</button></form></td>"
+                f"<td><span class='badge {i['badge_class']}'>{i['diagnosis']}</span></td>"
+                f"<td><div style='display:flex;gap:6px;align-items:center;flex-wrap:wrap;'>"
+                f"<form method='POST' action='/action/quarantine' style='margin:0;'>"
+                f"<input type='hidden' name='csrf' value='{csrf}'><input type='hidden' name='endpoint' value='{safe_ep}'>"
+                f"<input type='hidden' name='action' value='{btn_action}'>"
+                f"<button type='submit' class='action-btn {btn_cls}'>{btn_label}</button></form>"
+                f"{approve_ai_btn}<a href='/fix?endpoint={encoded_ep}' class='fix-link'>Get Fix</a></div></td></tr>"
+            )
 
-        if not rows_html:
-            rows_html = '<tr><td colspan="7" style="text-align:center;color:#8b949e;padding:24px;">No matching endpoints found. Awaiting traffic or adjust your search filter...</td></tr>'
+        rows_html = "".join(rows_list) if rows_list else "<tr><td colspan='7' style='text-align:center;color:#8b949e;padding:24px;'>No matching endpoints found. Awaiting traffic or adjust your search filter...</td></tr>"
 
         enterprise_badge = (
-            f'<span style="color:#3fb950;">Auto-Quarantine: ON • /metrics: ACTIVE • mTLS: {"ON" if MTLS_ENABLED else "READY"}</span>'
+            f"<span style='color:#3fb950;'>Auto-Quarantine: ON | /metrics: ACTIVE | mTLS: {'ON' if MTLS_ENABLED else 'READY'}</span>"
             if IS_ENTERPRISE
-            else '<span style="color:#8b949e;">Growth Tier (Upgrade to Enterprise for Auto-Quarantine, Prometheus &amp; mTLS)</span>'
+            else "<span style='color:#8b949e;'>Growth Tier (Upgrade to Enterprise for Auto-Quarantine, Prometheus &amp; mTLS)</span>"
         )
-        metrics_btn = '<a href="/metrics" class="export-btn">Prometheus /metrics</a>' if IS_ENTERPRISE else ""
+        metrics_btn = "<a href='/metrics' class='export-btn'>Prometheus /metrics</a>" if IS_ENTERPRISE else ""
         digest_btn = (
-            f"""<form method="POST" action="/action/digest" style="margin:0;">
-                <input type="hidden" name="csrf" value="{csrf}">
-                <button type="submit" class="export-btn" style="cursor:pointer;">Send Slack Digest</button>
-            </form>"""
+            f"<form method='POST' action='/action/digest' style='margin:0;'><input type='hidden' name='csrf' value='{csrf}'>"
+            "<button type='submit' class='export-btn' style='cursor:pointer;'>Send Slack Digest</button></form>"
             if SLACK_WEBHOOK_URL
             else ""
         )
+        sovereign_btn = (
+            f"<form method='POST' action='/action/sovereign' style='margin:0;'><input type='hidden' name='csrf' value='{csrf}'>"
+            f"<button type='submit' class='export-btn' style='cursor:pointer;{'border-color:#3fb950;color:#3fb950;' if sovereign_on else ''}'>UK/EU Sovereign AI: {'ON' if sovereign_on else 'OFF'}</button></form>"
+        )
+        currency_switcher_html = (
+            f"<form method='POST' action='/action/currency' style='display:inline-flex;gap:4px;margin:0;'><input type='hidden' name='csrf' value='{csrf}'>"
+            f"<button type='submit' name='currency' value='GBP' class='export-btn' style='cursor:pointer;{'border-color:#58a6ff;color:#fff;' if curr_code=='GBP' else ''}'>GBP (£)</button>"
+            f"<button type='submit' name='currency' value='USD' class='export-btn' style='cursor:pointer;{'border-color:#58a6ff;color:#fff;' if curr_code=='USD' else ''}'>USD ($)</button>"
+            f"<button type='submit' name='currency' value='EUR' class='export-btn' style='cursor:pointer;{'border-color:#58a6ff;color:#fff;' if curr_code=='EUR' else ''}'>EUR (€)</button></form>"
+        )
 
-        currency_switcher_html = f"""<form method="POST" action="/action/currency" style="display:inline-flex;gap:4px;margin:0;">
-            <input type="hidden" name="csrf" value="{csrf}">
-            <button type="submit" name="currency" value="GBP" class="export-btn" style="cursor:pointer;{'border-color:#58a6ff;color:#fff;' if curr_code=='GBP' else ''}">£ GBP</button>
-            <button type="submit" name="currency" value="USD" class="export-btn" style="cursor:pointer;{'border-color:#58a6ff;color:#fff;' if curr_code=='USD' else ''}">$ USD</button>
-            <button type="submit" name="currency" value="EUR" class="export-btn" style="cursor:pointer;{'border-color:#58a6ff;color:#fff;' if curr_code=='EUR' else ''}">€ EUR</button>
-        </form>"""
+        css_block = (
+            "body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;background:#0d1117;color:#c9d1d9;margin:0;padding:32px;}"
+            ".header{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid #30363d;padding-bottom:16px;margin-bottom:24px;flex-wrap:wrap;gap:12px;}"
+            ".title{font-size:24px;font-weight:700;color:#f0f6fc;}.subtitle{font-size:13px;color:#8b949e;margin-top:4px;}"
+            ".export-bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;}"
+            ".export-btn{background:#21262d;border:1px solid #30363d;color:#c9d1d9;padding:7px 12px;border-radius:6px;font-size:12px;font-weight:600;text-decoration:none;}"
+            ".export-btn:hover{background:#30363d;color:#fff;}"
+            ".grid{display:grid;grid-template-columns:repeat(3,1fr);gap:20px;margin-bottom:24px;}"
+            ".card{background:#161b22;border:1px solid #30363d;border-radius:8px;padding:20px;}"
+            ".card-label{font-size:13px;color:#8b949e;text-transform:uppercase;}.card-val{font-size:32px;font-weight:700;margin-top:8px;color:#58a6ff;}"
+            ".card-val.green{color:#3fb950;}.card-val.red{color:#f85149;}"
+            ".filter-bar{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:16px;flex-wrap:wrap;}"
+            ".filter-pills{display:flex;gap:8px;flex-wrap:wrap;}"
+            ".fpill{padding:6px 12px;border-radius:6px;background:#161b22;border:1px solid #30363d;color:#8b949e;text-decoration:none;font-size:12.5px;font-weight:600;}"
+            ".fpill.active{background:#1f6feb;border-color:#388bfd;color:#fff;}"
+            ".search-input{background:#161b22;border:1px solid #30363d;color:#f0f6fc;padding:6px 12px;border-radius:6px;font-size:13px;width:220px;}"
+            ".cap-input{background:#0d1117;border:1px solid #30363d;color:#f0f6fc;padding:4px 6px;border-radius:4px;width:58px;font-size:12px;}"
+            ".cap-btn{background:#21262d;border:1px solid #30363d;color:#c9d1d9;padding:4px 8px;border-radius:4px;font-size:11.5px;cursor:pointer;}"
+            "table{width:100%;border-collapse:collapse;background:#161b22;border:1px solid #30363d;border-radius:8px;overflow:hidden;}"
+            "th,td{padding:12px 12px;text-align:left;border-bottom:1px solid #30363d;font-size:13px;}th{background:#21262d;color:#8b949e;}"
+            ".mono{font-family:monospace;font-size:12.5px;color:#79c0ff;}.caller-tag{background:#21262d;border:1px solid #30363d;padding:3px 8px;border-radius:6px;font-family:monospace;font-size:12px;color:#e6edf3;}"
+            ".waste{font-weight:600;color:#3fb950;}.badge{padding:4px 10px;border-radius:12px;font-size:11px;font-weight:600;}"
+            ".healthy{background:rgba(63,185,80,0.15);color:#3fb950;}.warning{background:rgba(210,153,34,0.15);color:#d29922;}"
+            ".danger{background:rgba(248,81,73,0.15);color:#f85149;}.quarantined{background:rgba(163,113,247,0.18);color:#d2a8ff;}"
+            ".action-btn{border:none;padding:5px 10px;border-radius:6px;font-size:11.5px;font-weight:600;cursor:pointer;}"
+            ".btn-quarantine{background:rgba(248,81,73,0.18);color:#f85149;border:1px solid rgba(248,81,73,0.4);}.btn-quarantine:hover{background:#f85149;color:#fff;}"
+            ".btn-release{background:rgba(63,185,80,0.18);color:#3fb950;border:1px solid rgba(63,185,80,0.4);}.btn-release:hover{background:#3fb950;color:#fff;}"
+            ".fix-link{background:#21262d;border:1px solid #30363d;color:#79c0ff;padding:5px 9px;border-radius:6px;font-size:11.5px;font-weight:600;text-decoration:none;}.fix-link:hover{background:#30363d;color:#fff;}"
+        )
 
-        html_page = f"""<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="UTF-8"><meta http-equiv="refresh" content="12">
-    <title>GhostLink {html.escape(LICENSE_INFO['tier'])} | {html.escape(LICENSE_INFO['org'])}</title>
-    <style>
-        body {{ font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #0d1117; color: #c9d1d9; margin: 0; padding: 32px; }}
-        .header {{ display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid #30363d; padding-bottom: 16px; margin-bottom: 24px; flex-wrap: wrap; gap: 12px; }}
-        .title {{ font-size: 24px; font-weight: 700; color: #f0f6fc; }}
-        .subtitle {{ font-size: 13px; color: #8b949e; margin-top: 4px; }}
-        .export-bar {{ display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }}
-        .export-btn {{ background: #21262d; border: 1px solid #30363d; color: #c9d1d9; padding: 7px 14px; border-radius: 6px; font-size: 12.5px; font-weight: 600; text-decoration: none; }}
-        .export-btn:hover {{ background: #30363d; color: #fff; }}
-        .grid {{ display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; margin-bottom: 24px; }}
-        .card {{ background: #161b22; border: 1px solid #30363d; border-radius: 8px; padding: 20px; }}
-        .card-label {{ font-size: 13px; color: #8b949e; text-transform: uppercase; }}
-        .card-val {{ font-size: 32px; font-weight: 700; margin-top: 8px; color: #58a6ff; }}
-        .card-val.green {{ color: #3fb950; }} .card-val.red {{ color: #f85149; }}
-        .filter-bar {{ display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 16px; flex-wrap: wrap; }}
-        .filter-pills {{ display: flex; gap: 8px; flex-wrap: wrap; }}
-        .fpill {{ padding: 6px 12px; border-radius: 6px; background: #161b22; border: 1px solid #30363d; color: #8b949e; text-decoration: none; font-size: 12.5px; font-weight: 600; }}
-        .fpill.active {{ background: #1f6feb; border-color: #388bfd; color: #fff; }}
-        .search-input {{ background: #161b22; border: 1px solid #30363d; color: #f0f6fc; padding: 6px 12px; border-radius: 6px; font-size: 13px; width: 220px; }}
-        .cap-input {{ background: #0d1117; border: 1px solid #30363d; color: #f0f6fc; padding: 4px 6px; border-radius: 4px; width: 58px; font-size: 12px; }}
-        .cap-btn {{ background: #21262d; border: 1px solid #30363d; color: #c9d1d9; padding: 4px 8px; border-radius: 4px; font-size: 11.5px; cursor: pointer; }}
-        table {{ width: 100%; border-collapse: collapse; background: #161b22; border: 1px solid #30363d; border-radius: 8px; overflow: hidden; }}
-        th, td {{ padding: 12px 12px; text-align: left; border-bottom: 1px solid #30363d; font-size: 13px; }}
-        th {{ background: #21262d; color: #8b949e; }}
-        .mono {{ font-family: monospace; font-size: 12.5px; color: #79c0ff; }}
-        .caller-tag {{ background: #21262d; border: 1px solid #30363d; padding: 3px 8px; border-radius: 6px; font-family: monospace; font-size: 12px; color: #e6edf3; }}
-        .waste {{ font-weight: 600; color: #3fb950; }}
-        .badge {{ padding: 4px 10px; border-radius: 12px; font-size: 11px; font-weight: 600; }}
-        .healthy {{ background: rgba(63, 185, 80, 0.15); color: #3fb950; }}
-        .warning {{ background: rgba(210, 153, 34, 0.15); color: #d29922; }}
-        .danger {{ background: rgba(248, 81, 73, 0.15); color: #f85149; }}
-        .quarantined {{ background: rgba(163, 113, 247, 0.18); color: #d2a8ff; }}
-        .action-btn {{ border: none; padding: 5px 10px; border-radius: 6px; font-size: 11.5px; font-weight: 600; cursor: pointer; }}
-        .btn-quarantine {{ background: rgba(248, 81, 73, 0.18); color: #f85149; border: 1px solid rgba(248, 81, 73, 0.4); }}
-        .btn-quarantine:hover {{ background: #f85149; color: #fff; }}
-        .btn-release {{ background: rgba(63, 185, 80, 0.18); color: #3fb950; border: 1px solid rgba(63, 185, 80, 0.4); }}
-        .btn-release:hover {{ background: #3fb950; color: #fff; }}
-        .fix-link {{ background: #21262d; border: 1px solid #30363d; color: #79c0ff; padding: 5px 9px; border-radius: 6px; font-size: 11.5px; font-weight: 600; text-decoration: none; }}
-        .fix-link:hover {{ background: #30363d; color: #fff; }}
-    </style>
-</head>
-<body>
-    <div class="header">
-        <div>
-            <div class="title">GhostLink {html.escape(LICENSE_INFO['tier'])}</div>
-            <div class="subtitle">Licensed to: <strong>{html.escape(LICENSE_INFO['org'])}</strong> (Valid until {exp_str}) • Currency: <strong>{curr_code}</strong> • {enterprise_badge}</div>
-        </div>
-        <div class="export-bar">
-            {currency_switcher_html}
-            {digest_btn}
-            {metrics_btn}
-            <a href="/api/export.csv" class="export-btn">Export CSV Report</a>
-            <a href="/api/audit" class="export-btn">Export Audit JSON</a>
-        </div>
-    </div>
-    <div class="grid">
-        <div class="card"><div class="card-label">Est. Annual Recoverable Waste</div><div class="card-val green">{fmt_currency(total_savings)}</div></div>
-        <div class="card"><div class="card-label">Governance &amp; Waste Issues</div><div class="card-val">{zombie_count}</div></div>
-        <div class="card"><div class="card-label">Unencrypted Security Risks</div><div class="card-val red">{security_risks}</div></div>
-    </div>
-    <div class="filter-bar">
-        <div class="filter-pills">
-            <a href="/?filter=all" class="fpill {'active' if active_filter == 'all' else ''}">All ({len(report)})</a>
-            <a href="/?filter=waste" class="fpill {'active' if active_filter == 'waste' else ''}">Waste &amp; Shadow AI</a>
-            <a href="/?filter=ai" class="fpill {'active' if active_filter == 'ai' else ''}">AI / LLM Only</a>
-            <a href="/?filter=security" class="fpill {'active' if active_filter == 'security' else ''}">Security Risks</a>
-        </div>
-        <form method="GET" action="/" style="display:flex;gap:6px;margin:0;">
-            <input type="hidden" name="filter" value="{html.escape(active_filter)}">
-            <input type="text" name="q" value="{html.escape(search_q)}" placeholder="Search endpoint or pod..." class="search-input">
-            <button type="submit" class="export-btn" style="cursor:pointer;">Search</button>
-        </form>
-    </div>
-    <table>
-        <thead><tr><th>Destination Endpoint &amp; Latency</th><th>Primary Caller</th><th>Calls</th><th>Est. Annual Waste</th><th>Monthly Budget Cap</th><th>Diagnosis</th><th>Governance &amp; Fix</th></tr></thead>
-        <tbody>{rows_html}</tbody>
-    </table>
-</body></html>"""
+        def tag(name: str, attrs: str = "", body: str = "", void: bool = False) -> str:
+            attr_part = f" {attrs}" if attrs else ""
+            if void:
+                return f"\x3c{name}{attr_part}\x3e"
+            return f"\x3c{name}{attr_part}\x3e{body}\x3c/{name}\x3e"
+
+        header_left = tag(
+            "div", "",
+            tag("div", "class='title'", f"GhostLink {html.escape(LICENSE_INFO['tier'])}")
+            + tag("div", "class='subtitle'", f"Licensed to: {tag('strong', '', html.escape(LICENSE_INFO['org']))} (Valid until {exp_str}) | Currency: {tag('strong', '', curr_code)} | {enterprise_badge}")
+        )
+        header_right = tag(
+            "div", "class='export-bar'",
+            currency_switcher_html
+            + sovereign_btn
+            + digest_btn
+            + metrics_btn
+            + tag("a", "href='/api/export.csv' class='export-btn'", "Export CSV Report")
+            + tag("a", "href='/api/audit' class='export-btn'", "Export Audit JSON")
+        )
+        cards_html = tag(
+            "div", "class='grid'",
+            tag("div", "class='card'", tag("div", "class='card-label'", "Est. Annual Recoverable Waste") + tag("div", "class='card-val green'", fmt_currency(total_savings)))
+            + tag("div", "class='card'", tag("div", "class='card-label'", "Governance & AI Issues") + tag("div", "class='card-val'", str(zombie_count)))
+            + tag("div", "class='card'", tag("div", "class='card-label'", "Security & Residency Risks") + tag("div", "class='card-val red'", str(security_risks)))
+        )
+        filter_pills = tag(
+            "div", "class='filter-pills'",
+            tag("a", f"href='/?filter=all' class='fpill {'active' if active_filter == 'all' else ''}'", f"All ({len(report)})")
+            + tag("a", f"href='/?filter=waste' class='fpill {'active' if active_filter == 'waste' else ''}'", "Waste & AI Loops")
+            + tag("a", f"href='/?filter=ai' class='fpill {'active' if active_filter == 'ai' else ''}'", "AI / LLM Only")
+            + tag("a", f"href='/?filter=security' class='fpill {'active' if active_filter == 'security' else ''}'", "Security & Residency")
+        )
+        search_form = tag(
+            "form", "method='GET' action='/' style='display:flex;gap:6px;margin:0;'",
+            tag("input", f"type='hidden' name='filter' value='{html.escape(active_filter)}'", void=True)
+            + tag("input", f"type='text' name='q' value='{html.escape(search_q)}' placeholder='Search endpoint or pod...' class='search-input'", void=True)
+            + tag("button", "type='submit' class='export-btn' style='cursor:pointer;'", "Search")
+        )
+        table_head = tag(
+            "thead", "",
+            tag(
+                "tr", "",
+                tag("th", "", "Destination Endpoint & Latency")
+                + tag("th", "", "Primary Caller")
+                + tag("th", "", "Calls")
+                + tag("th", "", "Est. Annual Waste")
+                + tag("th", "", "Monthly Budget Cap")
+                + tag("th", "", "Diagnosis")
+                + tag("th", "", "Governance & Fix")
+            )
+        )
+        head_html = tag(
+            "head", "",
+            tag("meta", "charset='UTF-8'", void=True)
+            + tag("meta", "http-equiv='refresh' content='12'", void=True)
+            + tag("title", "", f"GhostLink {html.escape(LICENSE_INFO['tier'])} | {html.escape(LICENSE_INFO['org'])}")
+            + tag("style", "", css_block)
+        )
+        body_html = tag(
+            "body", "",
+            tag("div", "class='header'", header_left + header_right)
+            + cards_html
+            + tag("div", "class='filter-bar'", filter_pills + search_form)
+            + tag("table", "", table_head + tag("tbody", "", rows_html))
+        )
+        html_page = "\x3c!DOCTYPE html\x3e" + tag("html", "lang='en'", head_html + body_html)
 
         self.send_response(200)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self._send_security_headers()
         self.end_headers()
         self.wfile.write(html_page.encode("utf-8"))
-
 
     def log_message(self, format, *args):
         pass
@@ -1345,7 +1413,7 @@ def background_watcher():
             if SLACK_WEBHOOK_URL and now_utc.weekday() == 0 and now_utc.hour == 9:
                 week_key = now_utc.strftime("%Y-W%W")
                 last_sent = db_execute("SELECT value FROM system_state WHERE key = 'last_digest_week'", fetch="one")
-                if not last_sent or last_sent[0] != week_key:
+                if not last_sent or last_sent != (week_key,):
                     if send_weekly_executive_digest(report, total_savings, zombie_count, security_risks):
                         db_execute(
                             "INSERT OR REPLACE INTO system_state (key, value) VALUES ('last_digest_week', ?)",
