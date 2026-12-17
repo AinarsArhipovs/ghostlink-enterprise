@@ -23,6 +23,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zlib
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -146,7 +147,7 @@ CURRENCY_RATES = {
 _AUTH_FAILURES = {}
 _AUTH_LOCK = threading.Lock()
 _DNS_CACHE = {}
-_TLS_TUNNEL_SEMAPHORE = threading.BoundedSemaphore(64)
+_TLS_TUNNEL_SEMAPHORE = threading.BoundedSemaphore(256)
 
 _DB_CONN = None
 _DB_LOCK = threading.Lock()
@@ -233,6 +234,11 @@ def init_db():
         c.execute("""
             CREATE TABLE IF NOT EXISTS system_state (
                 key TEXT PRIMARY KEY, value TEXT
+            )
+        """)
+        c.execute("""
+            CREATE TABLE IF NOT EXISTS released_windows (
+                endpoint TEXT PRIMARY KEY, released_at REAL
             )
         """)
         for col_def in (
@@ -487,6 +493,8 @@ def resolve_caller_identity(client_ip: str, user_agent: str = "") -> str:
             try:
                 hostname, _, _ = socket.gethostbyaddr(client_ip)
                 clean_host = hostname.split(".").pop(0)
+                clean_host = re.sub(r"-[a-z0-9]{8,10}-[a-z0-9]{5}$", "", clean_host)
+                clean_host = re.sub(r"-[a-z0-9]{5}$", "", clean_host)
                 workload = clean_host if clean_host and clean_host != "localhost" else client_ip
             except Exception:
                 workload = client_ip
@@ -540,6 +548,15 @@ def resolve_and_validate_target(hostname: str) -> str:
 def is_quarantined(endpoint: str) -> bool:
     return db_execute("SELECT 1 FROM quarantined_endpoints WHERE endpoint = ?", (endpoint,), fetch="one") is not None
 
+def get_released_cutoff(endpoint: str) -> float:
+    parsed_ep = urllib.parse.urlparse(endpoint if "://" in endpoint else f"https://{endpoint}")
+    host_only = f"https://{parsed_ep.hostname}:{parsed_ep.port or 443}" if parsed_ep.hostname else endpoint
+    r1 = db_execute("SELECT released_at FROM released_windows WHERE endpoint = ?", (endpoint,), fetch="one")
+    r2 = db_execute("SELECT released_at FROM released_windows WHERE endpoint = ?", (host_only,), fetch="one")
+    t1 = float(r1[0]) if r1 else 0.0
+    t2 = float(r2[0]) if r2 else 0.0
+    return max(t1, t2)
+
 def set_quarantine(endpoint: str, active: bool, mode: str = "MANUAL"):
     if not endpoint or len(endpoint) > MAX_URL_LENGTH:
         return
@@ -551,8 +568,15 @@ def set_quarantine(endpoint: str, active: bool, mode: str = "MANUAL"):
         )
         security_audit_log("ENDPOINT_QUARANTINED", f"Circuit breaker ({mode}) activated for {endpoint}")
     else:
-        db_execute("DELETE FROM quarantined_endpoints WHERE endpoint = ?", (endpoint,), flush_now=True)
-        security_audit_log("ENDPOINT_RELEASED", f"Circuit breaker lifted for {endpoint}")
+        now = time.time()
+        db_execute("DELETE FROM quarantined_endpoints WHERE endpoint = ?", (endpoint,), flush_now=False)
+        db_execute("DELETE FROM alerted_endpoints WHERE endpoint = ?", (endpoint,), flush_now=False)
+        db_execute(
+            "INSERT OR REPLACE INTO released_windows (endpoint, released_at) VALUES (?, ?)",
+            (endpoint, now),
+            flush_now=True,
+        )
+        security_audit_log("ENDPOINT_RELEASED", f"Circuit breaker lifted for {endpoint} (loop window reset)")
 
 def get_quarantined_map() -> dict:
     rows = db_execute("SELECT endpoint, mode FROM quarantined_endpoints", fetch="all")
@@ -654,46 +678,90 @@ def is_ai_endpoint(endpoint: str) -> bool:
     ep = endpoint.lower()
     return any(k in ep for k in AI_VENDOR_KEYWORDS) or any(p in ep for p in _AI_PATH_MARKERS)
 
+def _safe_decompress_sample(raw_bytes: bytes) -> bytes:
+    """Safely decompresses gzip/deflate HTTP bodies with a strict 256KB output cap against zip bombs."""
+    if not raw_bytes:
+        return b""
+    if raw_bytes.startswith(b"\x1f\x8b"):
+        try:
+            d = zlib.decompressobj(16 + zlib.MAX_WBITS)
+            return d.decompress(raw_bytes, 262_144)
+        except Exception:
+            return raw_bytes
+    try:
+        d = zlib.decompressobj(-zlib.MAX_WBITS)
+        out = d.decompress(raw_bytes, 262_144)
+        if out and b"{" in out:
+            return out
+    except Exception:
+        pass
+    return raw_bytes
+
 def extract_ai_token_usage(endpoint: str, resp_bytes: bytes) -> tuple:
-    """Safely extracts model name and token counts from AI JSON responses without storing prompt/completion text."""
+    """Safely extracts model name and token counts from standard or SSE streaming AI JSON responses."""
     if not is_ai_endpoint(endpoint):
         return "", 0, 0, 0.0
-    if not resp_bytes or len(resp_bytes) > MAX_MITM_SAMPLE_BYTES:
+    if not resp_bytes:
         return "", 0, 0, 0.0
-    try:
-        idx = resp_bytes.find(b"{")
-        if idx == -1:
-            return "", 0, 0, 0.0
-        data = json.loads(resp_bytes[idx:].decode("utf-8", errors="ignore"))
-        if not isinstance(data, dict):
-            return "", 0, 0, 0.0
 
-        raw_model = str(data.get("model", "")).strip()
-        model = raw_model if _SAFE_MODEL_RE.match(raw_model) else ""
+    clean_bytes = _safe_decompress_sample(resp_bytes)
+    text = clean_bytes.decode("utf-8", errors="ignore")
 
-        usage = data.get("usage") or data.get("usageMetadata") or {}
-        if not isinstance(usage, dict):
-            return model, 0, 0, 0.0
+    detected_model = ""
+    p_tok = 0
+    c_tok = 0
 
-        p_tok = int(usage.get("prompt_tokens") or usage.get("input_tokens") or usage.get("promptTokenCount") or 0)
-        c_tok = int(usage.get("completion_tokens") or usage.get("output_tokens") or usage.get("candidatesTokenCount") or 0)
-        p_tok = max(0, min(p_tok, 10_000_000))
-        c_tok = max(0, min(c_tok, 10_000_000))
+    # Parse either a single JSON object or multiple SSE 'data: {...}' chunks
+    candidates = []
+    if "\ndata:" in text or text.lstrip().startswith("data:"):
+        for line in text.splitlines():
+            line = line.strip()
+            if line.startswith("data:") and line != "data: [DONE]":
+                json_part = line[5:].strip()
+                if json_part.startswith("{"):
+                    candidates.append(json_part)
+    else:
+        idx = text.find("{")
+        if idx != -1:
+            candidates.append(text[idx:])
 
-        if p_tok == 0 and c_tok == 0:
-            return model, 0, 0, 0.0
+    decoder = json.JSONDecoder()
+    for raw_json in candidates:
+        try:
+            data, _ = decoder.raw_decode(raw_json.lstrip())
+            if not isinstance(data, dict):
+                continue
 
-        in_rate, out_rate = (1.97, 7.87)
-        m_low = model.lower()
-        for prefix, rates in MODEL_PRICING_GBP_PER_1M.items():
-            if prefix in m_low:
-                in_rate, out_rate = rates
-                break
+            # Extract model name (top-level or nested inside Anthropic message_start)
+            raw_model = str(data.get("model") or (data.get("message") or {}).get("model") or "").strip()
+            if raw_model and _SAFE_MODEL_RE.match(raw_model):
+                detected_model = raw_model
 
-        cost_gbp = ((p_tok / 1_000_000.0) * in_rate) + ((c_tok / 1_000_000.0) * out_rate)
-        return model, p_tok, c_tok, round(cost_gbp, 6)
-    except Exception:
-        return "", 0, 0, 0.0
+            # Extract usage (top-level, Anthropic message_start/message_delta, or Gemini usageMetadata)
+            usage = data.get("usage") or (data.get("message") or {}).get("usage") or data.get("usageMetadata")
+            if isinstance(usage, dict):
+                in_val = int(usage.get("prompt_tokens") or usage.get("input_tokens") or usage.get("promptTokenCount") or 0)
+                out_val = int(usage.get("completion_tokens") or usage.get("output_tokens") or usage.get("candidatesTokenCount") or 0)
+                if in_val > 0:
+                    p_tok = max(p_tok, min(in_val, 10_000_000))
+                if out_val > 0:
+                    c_tok = max(c_tok, min(out_val, 10_000_000))
+        except Exception:
+            continue
+
+    if p_tok == 0 and c_tok == 0:
+        return detected_model, 0, 0, 0.0
+
+    in_rate, out_rate = (1.97, 7.87)
+    m_low = detected_model.lower()
+    for prefix, rates in MODEL_PRICING_GBP_PER_1M.items():
+        if prefix in m_low:
+            in_rate, out_rate = rates
+            break
+
+    cost_gbp = ((p_tok / 1_000_000.0) * in_rate) + ((c_tok / 1_000_000.0) * out_rate)
+    return detected_model, p_tok, c_tok, round(cost_gbp, 6)
+
 
 def log_request(endpoint, method, caller, status_code, body_bytes, latency_ms: int = 0, resp_bytes: bytes = b""):
     payload_hash = hashlib.sha256(body_bytes).hexdigest()[:12]
@@ -714,7 +782,7 @@ def log_request(endpoint, method, caller, status_code, body_bytes, latency_ms: i
 def detect_ai_agent_retry_loop(endpoint: str) -> bool:
     if not is_ai_endpoint(endpoint):
         return False
-    cutoff = time.time() - 60.0
+    cutoff = max(time.time() - 60.0, get_released_cutoff(endpoint))
     rows = db_execute(
         "SELECT payload_hash, bytes_transferred FROM traffic_log WHERE endpoint = ? AND timestamp >= ? ORDER BY id ASC",
         (endpoint, cutoff),
@@ -792,7 +860,15 @@ def get_mitm_ssl_context(hostname: str) -> ssl.SSLContext:
         _MITM_CERT_CACHE[hostname] = ctx
         return ctx
 
-def _recv_exact_bytes(sock: ssl.SSLSocket, num_bytes: int, initial_buf: bytearray, sample_buf: bytearray):
+def _record_sample_window(chunk: bytes, head_buf: bytearray, tail_buf: bytearray = None):
+    if len(head_buf) in range(0, MAX_MITM_SAMPLE_BYTES):
+        head_buf.extend(chunk[:MAX_MITM_SAMPLE_BYTES - len(head_buf)])
+    if tail_buf is not None:
+        tail_buf.extend(chunk)
+        if len(tail_buf) > 16384:
+            del tail_buf[:len(tail_buf) - 16384]
+
+def _recv_exact_bytes(sock: ssl.SSLSocket, num_bytes: int, initial_buf: bytearray, sample_buf: bytearray, tail_buf: bytearray = None):
     remaining = num_bytes
     while remaining > 0:
         if initial_buf:
@@ -804,11 +880,10 @@ def _recv_exact_bytes(sock: ssl.SSLSocket, num_bytes: int, initial_buf: bytearra
             if not chunk:
                 break
         remaining -= len(chunk)
-        if len(sample_buf) in range(0, MAX_MITM_SAMPLE_BYTES):
-            sample_buf.extend(chunk[:MAX_MITM_SAMPLE_BYTES - len(sample_buf)])
+        _record_sample_window(chunk, sample_buf, tail_buf)
         yield chunk
 
-def _stream_chunked_http(src_sock: ssl.SSLSocket, dst_sock: ssl.SSLSocket, initial_buf: bytearray, sample_buf: bytearray):
+def _stream_chunked_http(src_sock: ssl.SSLSocket, dst_sock: ssl.SSLSocket, initial_buf: bytearray, sample_buf: bytearray, tail_buf: bytearray = None):
     """Forwards HTTP/1.1 Transfer-Encoding: chunked bodies until the terminating 0\\r\\n\\r\\n marker."""
     while True:
         while b"\r\n" not in initial_buf:
@@ -828,7 +903,6 @@ def _stream_chunked_http(src_sock: ssl.SSLSocket, dst_sock: ssl.SSLSocket, initi
             return
 
         if chunk_size == 0:
-            # Forward trailing headers and final \r\n
             while b"\r\n" not in initial_buf:
                 more = src_sock.recv(1024)
                 if not more:
@@ -841,7 +915,7 @@ def _stream_chunked_http(src_sock: ssl.SSLSocket, dst_sock: ssl.SSLSocket, initi
                 dst_sock.sendall(trailer)
             return
 
-        for data_chunk in _recv_exact_bytes(src_sock, chunk_size + 2, initial_buf, sample_buf):
+        for data_chunk in _recv_exact_bytes(src_sock, chunk_size + 2, initial_buf, sample_buf, tail_buf):
             dst_sock.sendall(data_chunk)
 
 def relay_mitm_https_stream(raw_client_sock: socket.socket, host: str, pinned_ip: str, port: int, caller: str, t0: float):
@@ -960,10 +1034,11 @@ def relay_mitm_https_stream(raw_client_sock: socket.socket, host: str, pinned_ip
                     server_wants_close = True
 
             resp_sample = bytearray()
+            resp_tail = bytearray()
             if resp_chunked:
-                _stream_chunked_http(up_sock, client_tls, up_buf, resp_sample)
+                _stream_chunked_http(up_sock, client_tls, up_buf, resp_sample, resp_tail)
             elif resp_content_len is not None:
-                for chunk in _recv_exact_bytes(up_sock, resp_content_len, up_buf, resp_sample):
+                for chunk in _recv_exact_bytes(up_sock, resp_content_len, up_buf, resp_sample, resp_tail):
                     client_tls.sendall(chunk)
             else:
                 while True:
@@ -974,13 +1049,13 @@ def relay_mitm_https_stream(raw_client_sock: socket.socket, host: str, pinned_ip
                         chunk = up_sock.recv(8192)
                         if not chunk:
                             break
-                    if len(resp_sample) in range(0, MAX_MITM_SAMPLE_BYTES):
-                        resp_sample.extend(chunk[:MAX_MITM_SAMPLE_BYTES - len(resp_sample)])
+                    _record_sample_window(chunk, resp_sample, resp_tail)
                     client_tls.sendall(chunk)
                 server_wants_close = True
 
             elapsed_ms = int((time.monotonic() - req_t0) * 1000)
-            log_request(full_endpoint, m_method, caller, real_status, bytes(req_sample) + bytes(resp_sample), elapsed_ms, resp_bytes=bytes(resp_sample))
+            combined_resp = bytes(resp_sample) + (b"\n" + bytes(resp_tail) if resp_tail else b"")
+            log_request(full_endpoint, m_method, caller, real_status, bytes(req_sample) + combined_resp, elapsed_ms, resp_bytes=combined_resp)
 
             if client_wants_close or server_wants_close:
                 return
@@ -1397,7 +1472,7 @@ def analyze_traffic():
         elif avg_ms >= SLOW_SLA_THRESHOLD_MS:
             status, badge_class = f"SLOW SLA DEGRADATION ({avg_ms}ms)", "warning"
 
-        if AUTO_QUARANTINE_ACTIVE and not is_q and is_waste and total >= AUTO_QUARANTINE_MIN_CALLS and category not in ("AWS NAT Bypass", "AI / LLM Inference"):
+        if AUTO_QUARANTINE_ACTIVE and not is_q and is_waste and total >= AUTO_QUARANTINE_MIN_CALLS and last_seen > get_released_cutoff(endpoint) and category not in ("AWS NAT Bypass", "AI / LLM Inference"):
             set_quarantine(host_only, active=True, mode="AUTO")
             is_q = True
             status = "AUTO-QUARANTINED (Enterprise Self-Healing)"
@@ -1864,11 +1939,11 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         pass
 
-_HTTP_SEMAPHORE = threading.BoundedSemaphore(128)
+_HTTP_SEMAPHORE = threading.BoundedSemaphore(512)
 
 class HardenedHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
-    request_queue_size = 64
+    request_queue_size = 256
 
     def process_request(self, request, client_address):
         if not _HTTP_SEMAPHORE.acquire(blocking=False):
