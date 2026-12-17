@@ -688,7 +688,18 @@ def relay_mitm_https_stream(raw_client_sock: socket.socket, host: str, pinned_ip
         parts = req_line.decode("latin1", errors="ignore").split(" ")
         m_method = parts[0] if len(parts) >= 2 else "POST"
         m_path = parts[1] if len(parts) >= 2 else "/"
-        _, _, req_body_sample = rest.partition(b"\r\n\r\n")
+        hdr_bytes, sep, req_body_sample = rest.partition(b"\r\n\r\n")
+        clean_hdrs = []
+        for hline in hdr_bytes.split(b"\r\n"):
+         low = hline.lower()
+         if low.startswith(b"host:"):
+             inner_host = hline.split(b":", 1)[1].strip().decode("latin1", errors="ignore").split(":")[0]
+             if inner_host and inner_host.lower() != host.lower():
+                 return
+         if not low.startswith(b"connection:") and not low.startswith(b"proxy-connection:"):
+             clean_hdrs.append(hline)
+        clean_hdrs.append(b"Connection: close")
+        raw_req = req_line + b"\r\n" + b"\r\n".join(clean_hdrs) + sep + req_body_sample
 
         up_ctx = ssl.create_default_context()
         up_ctx.minimum_version = ssl.TLSVersion.TLSv1_2
