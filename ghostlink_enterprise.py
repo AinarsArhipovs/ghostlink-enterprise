@@ -8,6 +8,7 @@ import ipaddress
 import json
 import math
 import os
+import re
 import secrets
 import select
 import socket
@@ -239,13 +240,14 @@ def is_non_eu_ai_endpoint(endpoint: str) -> bool:
         return False
     return not any(marker in ep for marker in UK_EU_REGION_MARKERS)
 
-def generate_csrf_token() -> str:
-    return hmac.new(CSRF_SECRET, b"ghostlink-ui-action", hashlib.sha256).hexdigest()
+def generate_csrf_token(bucket_offset: int = 0) -> str:
+    bucket = str(int(time.time() // 3600) + bucket_offset).encode("utf-8")
+    return hmac.new(CSRF_SECRET, b"ghostlink-ui-" + bucket, hashlib.sha256).hexdigest()
 
 def verify_csrf_token(token: str) -> bool:
     if not token:
         return False
-    return hmac.compare_digest(token, generate_csrf_token())
+    return hmac.compare_digest(token, generate_csrf_token(0)) or hmac.compare_digest(token, generate_csrf_token(-1))
 
 def is_ip_locked_out(client_ip: str) -> bool:
     now = time.time()
@@ -437,9 +439,19 @@ def resolve_caller_identity(client_ip: str, user_agent: str = "") -> str:
 
     return f"{workload} ({runtime})" if runtime else workload
 
-def is_blocked_destination(hostname: str) -> bool:
+_SAFE_HOST_RE = re.compile(r"^[a-zA-Z0-9.-]{1,253}$")
+
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(newurl, code, "SSRF Redirect Blocked by GhostLink", headers, fp)
+
+_SAFE_URL_OPENER = urllib.request.build_opener(_NoRedirectHandler)
+
+def resolve_and_validate_target(hostname: str) -> str:
+    if not hostname or not _SAFE_HOST_RE.match(hostname):
+        return ""
     if ALLOW_PRIVATE_TARGETS:
-        return False
+        return hostname
     try:
         for info in socket.getaddrinfo(hostname, None):
             ip_str = info[4][0].split("%").pop(0)
@@ -451,10 +463,12 @@ def is_blocked_destination(hostname: str) -> bool:
                 or ip_obj.is_reserved
                 or ip_obj.is_multicast
             ):
-                return True
-        return False
+                return ""
+            return ip_str
+        return ""
     except Exception:
-        return True
+        return ""
+
 
 def is_quarantined(endpoint: str) -> bool:
     return db_execute("SELECT 1 FROM quarantined_endpoints WHERE endpoint = ?", (endpoint,), fetch="one") is not None
@@ -655,11 +669,12 @@ def handle_transparent_tls_client(client_sock: socket.socket, client_addr: tuple
             log_request(target_label, "TRANSPARENT_TLS", caller, 200, b"QUARANTINED", 0)
             return
 
-        if is_blocked_destination(connect_target) or (sni_host and is_blocked_destination(sni_host)):
-            security_audit_log("SSRF_BLOCKED", f"Blocked transparent TLS to {target_label} ({connect_target})", client_ip)
-            return
+        pinned_ip = resolve_and_validate_target(connect_target)
+        if not pinned_ip or (sni_host and not resolve_and_validate_target(sni_host)):
+         security_audit_log("SSRF_BLOCKED", f"Blocked transparent TLS to {target_label} ({connect_target})", client_ip)
+         return
 
-        remote_sock = socket.create_connection((connect_target, target_port), timeout=10)
+        remote_sock = socket.create_connection((pinned_ip, target_port), timeout=10)
         remote_sock.sendall(first_chunk)
 
         total_bytes = len(first_chunk)
@@ -771,14 +786,15 @@ class GhostProxyHandler(BaseHTTPRequestHandler):
             self.send_error(451, "GhostLink Quarantine Active: Outbound tunnel blocked by FinOps policy.")
             return
 
-        if is_blocked_destination(host):
+        pinned_ip = resolve_and_validate_target(host)
+        if not pinned_ip:
             security_audit_log("SSRF_BLOCKED", f"Blocked CONNECT to {target_label}", client_ip)
-            self.send_error(403, "GhostLink SSRF Protection: Blocked private/metadata target.")
+            self.send_error(403, "GhostLink SSRF Protection: Blocked private/invalid target.")
             return
 
         t0 = time.monotonic()
         try:
-            remote_sock = socket.create_connection((host, port), timeout=10)
+            remote_sock = socket.create_connection((pinned_ip, port), timeout=10)
             self.send_response(200, "Connection Established")
             self.end_headers()
 
@@ -842,9 +858,9 @@ class GhostProxyHandler(BaseHTTPRequestHandler):
             return
 
         parsed = urllib.parse.urlparse(target_url)
-        if parsed.hostname and is_blocked_destination(parsed.hostname):
+        if not parsed.hostname or not resolve_and_validate_target(parsed.hostname):
             security_audit_log("SSRF_BLOCKED", f"Blocked {method} to {target_url}", client_ip)
-            self.send_error(403, "GhostLink SSRF Protection: Blocked private/metadata target.")
+            self.send_error(403, "GhostLink SSRF Protection: Blocked private/invalid target.")
             return
 
         content_length = int(self.headers.get("Content-Length", 0))
@@ -861,7 +877,7 @@ class GhostProxyHandler(BaseHTTPRequestHandler):
 
         t0 = time.monotonic()
         try:
-            with urllib.request.urlopen(req, timeout=8) as resp:
+            with _SAFE_URL_OPENER.open(req, timeout=8) as resp:
                 status = resp.getcode()
                 resp_body = resp.read(MAX_BODY_BYTES)
                 elapsed_ms = int((time.monotonic() - t0) * 1000)
@@ -1408,9 +1424,23 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         pass
 
+_HTTP_SEMAPHORE = threading.BoundedSemaphore(128)
+
 class HardenedHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
     request_queue_size = 64
+
+    def process_request(self, request, client_address):
+        if not _HTTP_SEMAPHORE.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        super().process_request(request, client_address)
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            _HTTP_SEMAPHORE.release()
 
 def background_watcher():
     last_purge = 0.0
@@ -1433,7 +1463,7 @@ def background_watcher():
             with _DB_LOCK:
                 if _DB_DIRTY:
                     _save_encrypted_db_locked()
-            if time.time() - last_purge > 3600:
+            if time.time() - last_purge > 60:
                 purge_old_logs()
                 last_purge = time.time()
         except Exception:
