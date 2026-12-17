@@ -6,6 +6,7 @@ import html
 import io
 import ipaddress
 import json
+import math
 import os
 import secrets
 import select
@@ -486,7 +487,11 @@ def get_approved_ai_set() -> set:
 
 def purge_old_logs():
     cutoff = time.time() - (RETENTION_DAYS * 86400)
-    db_execute("DELETE FROM traffic_log WHERE timestamp < ?", (cutoff,), flush_now=True)
+    db_execute("DELETE FROM traffic_log WHERE timestamp < ?", (cutoff,), flush_now=False)
+    db_execute(
+        "DELETE FROM traffic_log WHERE id NOT IN (SELECT id FROM traffic_log ORDER BY id DESC LIMIT 100000)",
+        flush_now=True,
+    )
 
 def post_slack_payload(message: dict) -> bool:
     if not SLACK_WEBHOOK_URL:
@@ -1074,20 +1079,24 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
             action = params.get("action", [""]).pop(0)
             set_quarantine(endpoint, active=(action == "block"), mode="MANUAL")
         elif self.path == "/action/cap" and endpoint:
-            raw_cap = params.get("cap_gbp", [""]).pop(0).strip()
-            try:
-                cap_val = float(raw_cap)
-                if cap_val > 0:
-                    db_execute("INSERT OR REPLACE INTO budget_caps (endpoint, monthly_cap_gbp) VALUES (?, ?)", (endpoint, cap_val), flush_now=True)
-                else:
-                    db_execute("DELETE FROM budget_caps WHERE endpoint = ?", (endpoint,), flush_now=True)
-            except ValueError:
-                db_execute("DELETE FROM budget_caps WHERE endpoint = ?", (endpoint,), flush_now=True)
+         raw_cap = params.get("cap_gbp", [""]).pop(0).strip()
+         try:
+             cap_val = float(raw_cap)
+             if math.isfinite(cap_val) and 0 < cap_val <= 10_000_000:
+                 db_execute("INSERT OR REPLACE INTO budget_caps (endpoint, monthly_cap_gbp) VALUES (?, ?)", (endpoint, cap_val), flush_now=True)
+                 security_audit_log("BUDGET_CAP_SET", f"Set monthly cap {cap_val} on {endpoint}", self.client_address[0])
+             else:
+                 db_execute("DELETE FROM budget_caps WHERE endpoint = ?", (endpoint,), flush_now=True)
+         except ValueError:
+             db_execute("DELETE FROM budget_caps WHERE endpoint = ?", (endpoint,), flush_now=True)
         elif self.path == "/action/approve_ai" and endpoint:
             db_execute("INSERT OR REPLACE INTO approved_ai (endpoint, approved_at) VALUES (?, ?)", (endpoint, time.time()), flush_now=True)
+            security_audit_log("AI_VENDOR_APPROVED", f"Approved AI endpoint {endpoint}", self.client_address[0])
         elif self.path == "/action/sovereign":
             new_state = "false" if is_sovereign_eu_mode() else "true"
             db_execute("INSERT OR REPLACE INTO system_state (key, value) VALUES ('sovereign_eu', ?)", (new_state,), flush_now=True)
+            security_audit_log("SOVEREIGN_AI_TOGGLED", f"UK/EU Sovereign AI mode set to {new_state}", self.client_address[0])
+
         elif self.path == "/action/currency":
             new_curr = params.get("currency", ["GBP"]).pop(0).upper()
             if new_curr in CURRENCY_RATES:
@@ -1258,7 +1267,7 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
                 f"<input type='hidden' name='csrf' value='{csrf}'><input type='hidden' name='endpoint' value='{safe_ep}'>"
                 f"<input type='text' name='cap_gbp' value='{cap_val_str}' placeholder='{curr_sym}/mo' class='cap-input'>"
                 f"<button type='submit' class='cap-btn'>Set</button></form></td>"
-                f"<td><span class='badge {i['badge_class']}'>{i['diagnosis']}</span></td>"
+                f"<td><span class='badge {i['badge_class']}'>{html.escape(i['diagnosis'])}</span></td>"
                 f"<td><div style='display:flex;gap:6px;align-items:center;flex-wrap:wrap;'>"
                 f"<form method='POST' action='/action/quarantine' style='margin:0;'>"
                 f"<input type='hidden' name='csrf' value='{csrf}'><input type='hidden' name='endpoint' value='{safe_ep}'>"
