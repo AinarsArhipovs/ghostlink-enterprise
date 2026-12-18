@@ -96,6 +96,9 @@ if not _RAW_ADMIN_PASSWORD:
     ADMIN_PASSWORD = secrets.token_urlsafe(18)
     AUTO_GENERATED_PWD = True
 else:
+    if len(_RAW_ADMIN_PASSWORD) < 12:
+        print("[FATAL] Security Violation: GHOSTLINK_ADMIN_PASSWORD must be at least 12 characters.")
+        sys.exit(1)
     ADMIN_PASSWORD = _RAW_ADMIN_PASSWORD
     AUTO_GENERATED_PWD = False
 
@@ -105,6 +108,9 @@ if not _RAW_PROXY_TOKEN:
     PROXY_TOKEN = secrets.token_urlsafe(18)
     AUTO_GENERATED_PROXY_TOKEN = True
 else:
+    if len(_RAW_PROXY_TOKEN) < 12:
+        print("[FATAL] Security Violation: GHOSTLINK_PROXY_TOKEN must be at least 12 characters.")
+        sys.exit(1)
     PROXY_TOKEN = _RAW_PROXY_TOKEN
     AUTO_GENERATED_PROXY_TOKEN = False
 ALLOW_PRIVATE_TARGETS = os.environ.get("GHOSTLINK_ALLOW_PRIVATE", "false").lower() == "true"
@@ -160,6 +166,12 @@ _DB_CONN = None
 _DB_LOCK = threading.Lock()
 _DB_DIRTY = False
 
+def log_request(endpoint, method, caller, status_code, body_bytes, latency_ms: int = 0, resp_bytes: bytes = b""):
+    global _INSERT_COUNT
+    _INSERT_COUNT += 1
+    if _INSERT_COUNT % 5000 == 0:
+        purge_old_logs()
+
 def security_audit_log(event_type: str, detail: str, client_ip: str = "system"):
     entry = {
         "ts": datetime.now(timezone.utc).isoformat(),
@@ -181,13 +193,10 @@ def _save_encrypted_db_locked():
     db_dir = os.path.dirname(DB_FILE)
     if db_dir:
         os.makedirs(db_dir, exist_ok=True)
-    tmp_path = f"{DB_FILE}.tmp.{os.getpid()}"
-    with open(tmp_path, "wb") as f:
+        tmp_path = f"{DB_FILE}.tmp.{os.getpid()}"
+    fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as f:
         f.write(b"GLENC1" + nonce + ciphertext)
-    try:
-        os.chmod(tmp_path, 0o600)
-    except Exception:
-        pass
     os.replace(tmp_path, DB_FILE)
     _DB_DIRTY = False
 
@@ -907,6 +916,7 @@ def get_mitm_ssl_context(hostname: str) -> ssl.SSLContext:
                 ))
             ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+            ctx.options |= getattr(ssl, "OP_NO_COMPRESSION", 0)
             ctx.set_alpn_protocols(["http/1.1"])
             ctx.load_cert_chain(certfile=tmp_cert)
         finally:
@@ -1008,6 +1018,9 @@ def relay_mitm_https_stream(raw_client_sock: socket.socket, host: str, pinned_ip
         custom_up_ca = os.environ.get("GHOSTLINK_UPSTREAM_CA_BUNDLE", "")
         up_ctx = ssl.create_default_context(cafile=custom_up_ca if custom_up_ca else None)
         up_ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        up_ctx.check_hostname = True
+        up_ctx.verify_mode = ssl.CERT_REQUIRED
+        up_ctx.options |= getattr(ssl, "OP_NO_COMPRESSION", 0)
         up_ctx.set_alpn_protocols(["http/1.1"])
         raw_up = socket.create_connection((pinned_ip, port), timeout=10)
         up_sock = up_ctx.wrap_socket(raw_up, server_hostname=host)
@@ -2121,6 +2134,7 @@ def _create_ephemeral_ui_tls_context() -> ssl.SSLContext:
             ))
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        ctx.options |= getattr(ssl, "OP_NO_COMPRESSION", 0)
         ctx.load_cert_chain(certfile=tmp_pem)
         return ctx
     finally:
