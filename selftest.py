@@ -29,7 +29,7 @@ class MockUpstreamHandler(BaseHTTPRequestHandler):
             payload = json.dumps({
                 "id": "chatcmpl-test",
                 "model": "gpt-4o",
-                "usage": {"prompt_tokens": 4200, "completion_tokens": 1150},
+                "usage": {"prompt_tokens": 1000 + (length * 10), "completion_tokens": 500 + length},
                 "choices": [{"message": {"role": "assistant", "content": "Verified real token metering response."}}],
             }).encode("utf-8")
         elif self.path == "/v1/degraded":

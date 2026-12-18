@@ -883,10 +883,17 @@ def _recv_exact_bytes(sock: ssl.SSLSocket, num_bytes: int, initial_buf: bytearra
         _record_sample_window(chunk, sample_buf, tail_buf)
         yield chunk
 
+MAX_CHUNKED_STREAM_BYTES = 100 * 1024 * 1024
+MAX_CHUNKS_PER_MESSAGE = 10_000
+
 def _stream_chunked_http(src_sock: ssl.SSLSocket, dst_sock: ssl.SSLSocket, initial_buf: bytearray, sample_buf: bytearray, tail_buf: bytearray = None):
-    """Forwards HTTP/1.1 Transfer-Encoding: chunked bodies until the terminating 0\\r\\n\\r\\n marker."""
+    """Forwards HTTP/1.1 Transfer-Encoding: chunked bodies with strict byte and chunk-count bounds."""
+    total_streamed = 0
+    chunk_count = 0
     while True:
         while b"\r\n" not in initial_buf:
+            if len(initial_buf) > 4096:
+                raise ValueError("Oversized chunk header line")
             more = src_sock.recv(4096)
             if not more:
                 return
@@ -900,10 +907,20 @@ def _stream_chunked_http(src_sock: ssl.SSLSocket, dst_sock: ssl.SSLSocket, initi
         try:
             chunk_size = int(chunk_hex, 16)
         except ValueError:
-            return
+            raise ValueError("Malformed chunk hex size")
+
+        if chunk_size < 0 or chunk_size > MAX_BODY_BYTES:
+            raise ValueError("Chunk size exceeds safety limit")
+
+        chunk_count += 1
+        total_streamed += chunk_size
+        if chunk_count > MAX_CHUNKS_PER_MESSAGE or total_streamed > MAX_CHUNKED_STREAM_BYTES:
+            raise ValueError("Chunked stream exceeded max bounds")
 
         if chunk_size == 0:
             while b"\r\n" not in initial_buf:
+                if len(initial_buf) > 4096:
+                    raise ValueError("Oversized chunk trailer")
                 more = src_sock.recv(1024)
                 if not more:
                     break
@@ -967,10 +984,10 @@ def relay_mitm_https_stream(raw_client_sock: socket.socket, host: str, pinned_ip
                     + f"Content-Length: {len(stub)}\r\n\r\n".encode("ascii")
                 )
                 client_tls.sendall(resp_hdr + stub)
-                log_request(full_endpoint, m_method, caller, real_status, bytes(req_sample) + bytes(resp_sample), elapsed_ms, resp_bytes=bytes(resp_sample))
+                log_request(full_endpoint, m_method, caller, 451, stub, 0)
                 return
 
-            req_content_len = 0
+            req_content_len = None
             req_chunked = False
             client_wants_close = False
             for hline in hdr_bytes.split(b"\r\n"):
@@ -978,29 +995,39 @@ def relay_mitm_https_stream(raw_client_sock: socket.socket, host: str, pinned_ip
                 if low.startswith(b"host:"):
                     inner_host = hline.split(b":", 1)[1].strip().decode("latin1", errors="ignore").split(":")[0]
                     if inner_host and inner_host.lower() != host.lower():
+                        security_audit_log("MITM_HOST_MISMATCH", f"Blocked Host={inner_host} inside tunnel to {host}")
                         return
                 elif low.startswith(b"content-length:"):
+                    if req_content_len is not None:
+                        security_audit_log("HTTP_SMUGGLING_BLOCKED", f"Duplicate Content-Length header to {host}")
+                        return
                     try:
-                        req_content_len = max(0, int(hline.split(b":", 1)[1].strip()))
+                        req_content_len = int(hline.split(b":", 1)[1].strip())
+                        if req_content_len < 0:
+                            return
                     except ValueError:
                         return
-                elif low.startswith(b"transfer-encoding:") and b"chunked" in low:
-                    req_chunked = True
+                elif low.startswith(b"transfer-encoding:"):
+                    if b"chunked" in low:
+                        req_chunked = True
                 elif low.startswith(b"connection:") and b"close" in low:
                     client_wants_close = True
 
-            if req_content_len > MAX_BODY_BYTES:
+            if req_chunked and req_content_len is not None:
+                security_audit_log("HTTP_SMUGGLING_BLOCKED", f"Blocked CL.TE smuggling attempt to {host}")
+                return
+
+            if (req_content_len or 0) > MAX_BODY_BYTES:
                 return
 
             up_sock.sendall(raw_hdr_block)
             req_sample = bytearray()
             if req_chunked:
                 _stream_chunked_http(client_tls, up_sock, client_buf, req_sample)
-            elif req_content_len > 0:
+            elif (req_content_len or 0) > 0:
                 for chunk in _recv_exact_bytes(client_tls, req_content_len, client_buf, req_sample):
                     up_sock.sendall(chunk)
 
-            # Read upstream HTTP response headers
             while b"\r\n\r\n" not in up_buf:
                 if len(up_buf) > 65536:
                     return
@@ -1999,6 +2026,8 @@ def run_server(port, handler, bind_addr: str = "0.0.0.0", use_tls: bool = False,
 
 def main():
     init_db()
+    if MITM_ENABLED:
+        security_audit_log("MITM_CA_LOADED", f"Layer-7 HTTPS MITM inspection enabled using CA subject: {_MITM_CA_CERT.subject.rfc4514_string()}")
     print(f"[*] Asymmetric License Verified: {LICENSE_INFO['org']} ({LICENSE_INFO['tier']})")
     print(f"[*] Storage Encryption Active: {DB_KEY_MODE} ({DB_FILE})")
     print(f"[*] Inspection Mode: {'Layer-7 HTTPS MITM + TLS SNI' if MITM_ENABLED else 'Zero-Cert TLS SNI Passthrough'}")
