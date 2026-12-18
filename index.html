@@ -233,19 +233,39 @@
 
         .pricing-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(310px, 1fr)); gap: 26px; max-width: 920px; margin: 0 auto; align-items: stretch; }
         .price-card {
+            position: relative;
             background: var(--surface);
             border: 1px solid #263042;
-            border-radius: 16px;
-            padding: 32px 26px;
-            position: relative;
+            border-radius: 14px;
+            padding: 28px;
             display: flex;
             flex-direction: column;
-            transition: transform 0.25s ease, box-shadow 0.25s ease, border-color 0.25s ease, background-color 0.25s ease;
+            justify-content: space-between;
+            transition: transform 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
         }
-        .price-card:hover { transform: translateY(-5px); background-color: var(--surface-hover); border-color: #60a5fa; box-shadow: 0 20px 45px -12px rgba(59, 130, 246, 0.28), 0 0 24px rgba(59, 130, 246, 0.14); }
-        .price-card.featured { border: 2px solid var(--primary); background: linear-gradient(180deg, #131c31 0%, #111827 100%); }
-        .price-card.featured:hover { border-color: #93c5fd; background: linear-gradient(180deg, #182542 0%, #162033 100%); box-shadow: 0 24px 55px -12px rgba(59, 130, 246, 0.42), 0 0 32px rgba(59, 130, 246, 0.22); }
-        .badge-popular { position: absolute; top: -12px; right: 20px; background: var(--primary); color: #fff; font-size: 11px; font-weight: 700; padding: 4px 12px; border-radius: 999px; letter-spacing: 0.4px; }
+        .price-card:hover { transform: translateY(-4px); border-color: #4b5563; }
+        .price-card.featured {
+            border: 2px solid #3b82f6;
+            background: linear-gradient(180deg, #162447 0%, #0f172a 100%);
+            box-shadow: 0 20px 50px -12px rgba(59, 130, 246, 0.35), 0 0 0 1px rgba(96, 165, 250, 0.25);
+        }
+        .price-card.featured:hover {
+            border-color: #93c5fd;
+            box-shadow: 0 26px 60px -12px rgba(59, 130, 246, 0.5), 0 0 28px rgba(59, 130, 246, 0.25);
+        }
+        .badge-popular {
+            position: absolute;
+            top: -13px;
+            right: 22px;
+            background: linear-gradient(90deg, #2563eb, #38bdf8);
+            color: #ffffff;
+            font-size: 11px;
+            font-weight: 800;
+            padding: 4px 12px;
+            border-radius: 999px;
+            letter-spacing: 0.6px;
+            box-shadow: 0 4px 14px rgba(37, 99, 235, 0.55);
+        }
         .price { font-size: 40px; font-weight: 800; margin: 14px 0 6px; }
         .price span { font-size: 15px; color: var(--muted); font-weight: 400; }
         .plan-divider { font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.8px; color: #60a5fa; margin: 18px 0 12px; padding-top: 14px; border-top: 1px solid #1f2937; }
