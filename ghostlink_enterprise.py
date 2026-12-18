@@ -463,6 +463,39 @@ def generate_remediation_snippet(endpoint: str, caller: str, category: str, diag
         )
         return title, code
 
+    if "AGENT OVERHEAD" in diagnosis:
+        if "Pkg Workaround" in diagnosis:
+            title = f"Optimization Fix: Pre-Bake Missing Dependencies ({clean_workload})"
+            code = (
+                f"# GhostLink detected '{clean_workload}' repeatedly installing packages at runtime\n"
+                f"# during successful LLM agent runs ({diagnosis}).\n"
+                f"# Pre-bake dependencies into your container image to eliminate redundant LLM turns:\n\n"
+                f"FROM public.ecr.aws/docker/library/python:3.12-slim\n"
+                f"WORKDIR /app\n"
+                f"COPY requirements.txt .\n"
+                f"RUN pip install --no-cache-dir -r requirements.txt\n"
+                f"COPY . .\n"
+                f'CMD ["python", "agent.py"]'
+            )
+            return title, code
+
+        title = f"Optimization Fix: Cap Multi-Turn Reasoning & Enable Parallel Tool Calls ({host})"
+        code = (
+            f"# GhostLink detected '{clean_workload}' taking excessive LLM round-trips ({diagnosis}).\n"
+            f"# Enforce a strict max_iterations=4 budget and collapse sequential tool turns:\n\n"
+            f"response = client.post(\n"
+            f"    '{full_url}',\n"
+            f"    json={{\n"
+            f"        'model': 'gpt-4o',\n"
+            f"        'max_tokens': 1024,\n"
+            f"        'messages': messages,\n"
+            f"        'parallel_tool_calls': True\n"
+            f"    }},\n"
+            f"    timeout=15.0\n"
+            f")"
+        )
+        return title, code
+
     if "AI / LLM" in category:
         title = f"Runtime Circuit Breaker & Standard K8s Egress Guard ({host})"
         runtime_snippet = (
@@ -849,6 +882,78 @@ def log_request(endpoint, method, caller, status_code, body_bytes, latency_ms: i
         _check_realtime_budget_cap(endpoint, host_only)
         if AUTO_QUARANTINE_ACTIVE and detect_ai_agent_retry_loop(endpoint):
             set_quarantine(host_only, active=True, mode="AILOOP")
+
+_PACKAGE_WORKAROUND_DOMAINS = (
+    "pypi.org", "files.pythonhosted.org", "registry.npmjs.org",
+    "crates.io", "rubygems.org", "deb.debian.org", "dl-cdn.alpinelinux.org",
+)
+
+def detect_agent_overhead_trajectories() -> dict:
+    """Groups recent HTTP 200 traffic into per-caller execution sessions (15s idle gap) to detect recurring workarounds."""
+    cutoff = time.time() - 3600.0
+    rows = db_execute(
+        """SELECT caller, endpoint, status_code, prompt_tokens, completion_tokens, exact_cost_gbp, timestamp
+           FROM traffic_log WHERE timestamp >= ? ORDER BY caller ASC, timestamp ASC""",
+        (cutoff,),
+        fetch="all",
+    ) or []
+
+    sessions_by_caller = dict()
+    for caller, ep, status, p_tok, c_tok, cost_gbp, ts in rows:
+        if status >= 400:
+            continue
+        c_key = caller or "unknown-service"
+        plist = sessions_by_caller.setdefault(c_key, list())
+        if not plist or (float(ts) - plist[-1]["last_ts"]) > 15.0:
+            plist.append({
+                "first_ts": float(ts),
+                "last_ts": float(ts),
+                "ai_endpoints": list(),
+                "pkg_domains": set(),
+                "ai_calls": 0,
+                "tokens": 0,
+                "cost_gbp": 0.0,
+            })
+        sess = plist[-1]
+        sess["last_ts"] = float(ts)
+        ep_low = ep.lower()
+        if is_ai_endpoint(ep):
+            sess["ai_calls"] += 1
+            sess["ai_endpoints"].append(ep)
+            sess["tokens"] += int((p_tok or 0) + (c_tok or 0))
+            sess["cost_gbp"] += float(cost_gbp or 0.0)
+        for pkg in _PACKAGE_WORKAROUND_DOMAINS:
+            if pkg in ep_low:
+                sess["pkg_domains"].add(pkg)
+
+    findings = dict()
+    for caller, sessions in sessions_by_caller.items():
+        pkg_workaround_sessions = [s for s in sessions if s["ai_calls"] >= 2 and s["pkg_domains"]]
+        overhead_sessions = [s for s in sessions if s["ai_calls"] >= 6 and (s["tokens"] >= 12000 or s["ai_calls"] >= 8)]
+
+        if len(pkg_workaround_sessions) >= 2:
+            target_ep = pkg_workaround_sessions[-1]["ai_endpoints"][-1]
+            pkgs = ", ".join(sorted(pkg_workaround_sessions[-1]["pkg_domains"]))
+            avg_extra_gbp = sum(s["cost_gbp"] * 0.65 for s in pkg_workaround_sessions) / len(pkg_workaround_sessions)
+            annual_recoverable = max(avg_extra_gbp * len(pkg_workaround_sessions) * 24 * 365, 1850.0)
+            findings[target_ep] = {
+                "type": "WORKAROUND",
+                "label": f"AGENT OVERHEAD (Runtime Pkg Workaround: {pkgs})",
+                "recoverable_gbp": round(annual_recoverable, 2),
+                "detail": pkgs,
+            }
+        elif len(overhead_sessions) >= 1:
+            target_ep = overhead_sessions[-1]["ai_endpoints"][-1]
+            avg_turns = int(round(sum(s["ai_calls"] for s in overhead_sessions) / len(overhead_sessions)))
+            avg_extra_gbp = sum(s["cost_gbp"] * 0.50 for s in overhead_sessions) / len(overhead_sessions)
+            annual_recoverable = max(avg_extra_gbp * len(overhead_sessions) * 24 * 365, 2400.0)
+            findings[target_ep] = {
+                "type": "OVERHEAD",
+                "label": f"AGENT OVERHEAD ({avg_turns}-Turn Reasoning Loop)",
+                "recoverable_gbp": round(annual_recoverable, 2),
+                "detail": f"{avg_turns} turns/session",
+            }
+    return findings
 
 def detect_ai_agent_retry_loop(endpoint: str) -> bool:
     if not is_ai_endpoint(endpoint):
@@ -1495,6 +1600,7 @@ def analyze_traffic():
     budget_caps = get_budget_caps_map()
     approved_ai = get_approved_ai_set()
     sovereign_eu = is_sovereign_eu_mode()
+    agent_overhead_map = detect_agent_overhead_trajectories()
     _, sym, rate = get_active_currency()
 
     rows = db_execute(
@@ -1585,6 +1691,10 @@ def analyze_traffic():
             status, badge_class, is_waste = f"AI SILENT DEGRADATION ({int(avg_bytes)}B / {avg_ms}ms)", "warning", True
         elif is_shadow_ai:
             status, badge_class, is_waste = "SHADOW AI (Unapproved Vendor)", "warning", True
+        elif endpoint in agent_overhead_map:
+            opt_info = agent_overhead_map[endpoint]
+            status, badge_class, is_waste = opt_info["label"], "warning", True
+            est_annual_cost = max(est_annual_cost, opt_info["recoverable_gbp"])
         elif endpoint.startswith("http://"):
             status, badge_class = "SECURITY RISK (Unencrypted HTTP)", "danger"
             security_risks += 1
