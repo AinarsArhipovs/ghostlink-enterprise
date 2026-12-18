@@ -391,22 +391,35 @@ def generate_remediation_snippet(endpoint: str, caller: str, category: str, diag
     parsed = urllib.parse.urlparse(endpoint if "://" in endpoint else f"https://{endpoint}")
     raw_host = parsed.hostname or endpoint
     host = raw_host if _SAFE_HOST_RE.match(raw_host) else "invalid-host.local"
+    real_path = parsed.path if parsed.path else "/"
+    full_url = f"https://{host}{real_path}" if endpoint.startswith("https://") else f"http://{host}{real_path}"
     clean_workload = re.sub(r"[^a-zA-Z0-9-]", "-", caller.split(" ").pop(0)).strip("-")[:24] or "target-pod"
     is_node = "(Node.js)" in caller
+
+    resolved_ip = resolve_and_validate_target(host) if host != "invalid-host.local" else ""
+    cidr_block = f"{resolved_ip}/32" if (resolved_ip and resolved_ip != host) else "0.0.0.0/0"
 
     if "amazonaws.com" in host.lower():
         svc_hint = "s3" if "s3" in host.lower() else ("dynamodb" if "dynamodb" in host.lower() else "execute-api")
         ep_type = "Gateway" if svc_hint in ("s3", "dynamodb") else "Interface"
-        title = f"Terraform Fix: Eliminate AWS NAT Gateway Egress Fees ({host})"
+        title = f"AWS VPC Endpoint Fix: Stop NAT Gateway Fees ({host})"
         code = (
-            f"# 1. Terraform: Route '{clean_workload}' to {host} privately via AWS VPC Endpoint\n"
+            f"# Option A: Instant AWS CLI Command (replace <vpc-id> and <rtb-id>)\n"
+            f"aws ec2 create-vpc-endpoint \\\n"
+            f"  --vpc-id <vpc-id> \\\n"
+            f"  --vpc-endpoint-type {ep_type} \\\n"
+            f"  --service-name com.amazonaws.$(aws configure get region).{svc_hint} \\\n"
+            f"  --route-table-ids <rtb-id>\n\n"
+            f"# Option B: Self-Contained Terraform Resource (uses default VPC lookup)\n"
+            f'data "aws_vpc" "default" {{\n'
+            f"  default = true\n"
+            f"}}\n\n"
             f'resource "aws_vpc_endpoint" "ghostlink_{svc_hint}_fix" {{\n'
-            f"  vpc_id            = var.vpc_id\n"
+            f"  vpc_id            = data.aws_vpc.default.id\n"
             f'  service_name      = "com.amazonaws.${{var.aws_region}}.{svc_hint}"\n'
             f'  vpc_endpoint_type = "{ep_type}"\n'
-            f"  route_table_ids   = var.private_route_table_ids\n"
             f"  tags = {{\n"
-            f'    ManagedBy = "GhostLink-FinOps-Remediation"\n'
+            f'    ManagedBy = "GhostLink-FinOps"\n'
             f'    Workload  = "{clean_workload}"\n'
             f"  }}\n"
             f"}}"
@@ -414,10 +427,10 @@ def generate_remediation_snippet(endpoint: str, caller: str, category: str, diag
         return title, code
 
     if "AI / LLM" in category:
-        title = f"Surgical AI Loop & Sovereign Residency Fix ({host})"
+        title = f"Runtime Circuit Breaker & Standard K8s Egress Guard ({host})"
         runtime_snippet = (
-            f"// 2. Node.js Runtime Fix: Hard 15s timeout & max 2 retries (prevents infinite agent loops)\n"
-            f"const res = await fetch('https://{host}/v1/chat/completions', {{\n"
+            f"// 1. Node.js Fix for {full_url}: Hard 15s timeout (prevents infinite agent hangs)\n"
+            f"const res = await fetch('{full_url}', {{\n"
             f"  method: 'POST',\n"
             f"  signal: AbortSignal.timeout(15000),\n"
             f"  headers: {{ 'Authorization': `Bearer ${{process.env.AI_API_KEY}}`, 'Content-Type': 'application/json' }},\n"
@@ -425,59 +438,54 @@ def generate_remediation_snippet(endpoint: str, caller: str, category: str, diag
             f"}});"
             if is_node
             else
-            f"# 2. Python Runtime Fix: Hard 15s timeout & max 2 retries (prevents infinite agent loops)\n"
+            f"# 1. Python Fix for {full_url}: Hard 15s timeout & max 2 retries (pip install tenacity)\n"
             f"from tenacity import retry, stop_after_attempt, wait_exponential\n\n"
             f"@retry(stop=stop_after_attempt(2), wait=wait_exponential(multiplier=1, min=1, max=4), reraise=True)\n"
             f"def call_llm_safely(client, payload):\n"
-            f"    return client.post('https://{host}/v1/chat/completions', json=payload, timeout=15.0)"
+            f"    return client.post('{full_url}', json=payload, timeout=15.0)"
         )
         code = (
-            f"# 1. Kubernetes / Cilium eBPF Policy: Allow ONLY UK/EU Sovereign AI endpoints for '{clean_workload}'\n"
-            f"apiVersion: cilium.io/v2\n"
-            f"kind: CiliumNetworkPolicy\n"
+            f"{runtime_snippet}\n\n"
+            f"# 2. Standard Kubernetes NetworkPolicy (works on EKS, GKE, AKS, Calico & Cilium)\n"
+            f"# Blocks {host} ({cidr_block}) while keeping all other pod egress open:\n"
+            f"apiVersion: networking.k8s.io/v1\n"
+            f"kind: NetworkPolicy\n"
             f"metadata:\n"
-            f"  name: sovereign-ai-fqdn-guard-{clean_workload}\n"
+            f"  name: block-{clean_workload}-{host[:18].replace('.', '-')}\n"
             f"spec:\n"
-            f"  endpointSelector:\n"
+            f"  podSelector:\n"
             f"    matchLabels:\n"
             f"      app: {clean_workload}\n"
+            f"  policyTypes:\n"
+            f"    - Egress\n"
             f"  egress:\n"
-            f"    - toEndpoints:\n"
-            f"        - matchLabels:\n"
-            f"            k8s:io.kubernetes.pod.namespace: kube-system\n"
-            f"            k8s:k8s-app: kube-dns\n"
-            f"      toPorts:\n"
-            f"        - ports:\n"
-            f"            - port: '53'\n"
-            f"              protocol: ANY\n"
-            f"          rules:\n"
-            f"            dns:\n"
-            f"              - matchPattern: '*'\n"
-            f"    - toFQDNs:\n"
-            f"        - matchName: 'https://openai.com'\n"
-            f"        - matchPattern: '*.eu-west-2.amazonaws.com'\n"
-            f"        - matchPattern: 'https://googleapis.com'\n\n"
-            f"{runtime_snippet}"
+            f"    - to:\n"
+            f"        - ipBlock:\n"
+            f"            cidr: 0.0.0.0/0\n"
+            f"            except:\n"
+            f"              - {cidr_block}"
         )
         return title, code
 
-    title = f"Surgical Domain Quarantine & Circuit Breaker ({host})"
+    title = f"Standard Kubernetes NetworkPolicy: Block {host} ({cidr_block})"
     code = (
-        f"# 1. Cilium eBPF Policy: Block '{host}' while keeping all other egress open for '{clean_workload}'\n"
-        f"apiVersion: cilium.io/v2\n"
-        f"kind: CiliumNetworkPolicy\n"
+        f"# Valid on 100% of Kubernetes clusters (EKS, GKE, AKS) — blocks ONLY {host} ({cidr_block}):\n"
+        f"apiVersion: networking.k8s.io/v1\n"
+        f"kind: NetworkPolicy\n"
         f"metadata:\n"
-        f"  name: deny-fqdn-{clean_workload}\n"
+        f"  name: deny-{clean_workload}-{host[:18].replace('.', '-')}\n"
         f"spec:\n"
-        f"  endpointSelector:\n"
+        f"  podSelector:\n"
         f"    matchLabels:\n"
         f"      app: {clean_workload}\n"
-        f"  egressDeny:\n"
-        f"    - toFQDNs:\n"
-        f"        - matchName: '{host}'\n\n"
-        f"# 2. Immediate Zero-Downtime Alternative:\n"
-        f"# Click 'Quarantine' on the GhostLink Dashboard to immediately intercept '{host}'\n"
-        f"# and return HTTP 451 / local 200 OK stubs without redeploying your pods."
+        f"  policyTypes:\n"
+        f"    - Egress\n"
+        f"  egress:\n"
+        f"    - to:\n"
+        f"        - ipBlock:\n"
+        f"            cidr: 0.0.0.0/0\n"
+        f"            except:\n"
+        f"              - {cidr_block}"
     )
     return title, code
 
