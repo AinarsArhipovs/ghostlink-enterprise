@@ -383,9 +383,9 @@
         </div>
         <div class="grid-3">
             <div class="card">
-                <h3>1. Real LLM Token &amp; Loop Control</h3>
-                <p>Meters exact <code>prompt_tokens</code> and <code>completion_tokens</code> across OpenAI, Anthropic, Gemini, and DeepSeek—even on <code>gzip</code> and streaming responses—and halts retry storms with <code>HTTP 451</code>.</p>
-            </div>
+                <h3>1. Real LLM Token &amp; Agent Overhead Control</h3>
+                <p>Meters exact tokens across OpenAI, Anthropic, Gemini, and DeepSeek, halts runaway retry storms with <code>HTTP 451</code>, and catches recurring <strong>Agent Overhead</strong> patterns—like agents repeatedly installing packages mid-run.</p>
+            </div>     
             <div class="card">
                 <h3>2. Zero-Cert SNI &amp; Kernel Sidecar</h3>
                 <p>Inspects outbound TLS SNI hostnames and kernel <code>iptables</code> traffic out of the box—catching Go, Rust, Python, and Node.js calls without requiring SDK changes.</p>
@@ -459,7 +459,7 @@
                     <ul style="list-style:none;margin:20px 0 28px;padding:0;color:#e5e7eb;font-size:14.5px;line-height:2;">
                         <li>✓ Unlimited clusters &amp; nodes</li>
                         <li>✓ Everything in Growth Team</li>
-                        <li>✓ 24/7 autonomous AI loop breaker</li>
+                        <li>✓ 24/7 loop breaker &amp; Agent Overhead radar</li>
                         <li>✓ UK/EU Sovereign AI enforcement</li>
                         <li>✓ Prometheus <code>/metrics</code> &amp; mTLS</li>
                     </ul>

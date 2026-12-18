@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Documentation &amp; Quickstart | GhostLink Enterprise v3.2.3</title>
+    <title>Documentation &amp; Quickstart | GhostLink Enterprise v3.3.0</title>
     <style>
         :root {
             --bg: #090d16;
@@ -101,7 +101,7 @@
     </nav>
 
     <div class="doc-hero">
-        <div class="badge">RELEASE v3.2.3 • PRODUCTION DOCUMENTATION</div>
+        <div class="badge">RELEASE v3.3.0 • PRODUCTION DOCUMENTATION</div>
         <h1>GhostLink Technical Documentation &amp; Quickstart</h1>
         <p style="color:var(--muted);max-width:740px;">Self-hosted Kubernetes &amp; Docker AI Governance and Cloud FinOps Sidecar. Inspects outbound traffic at the Linux kernel layer with zero SDK changes, real LLM token metering, and zero-PII storage.</p>
     </div>
@@ -114,6 +114,7 @@
     <ul>
         <li><strong>Default Mode (Zero-Cert TLS SNI Passthrough):</strong> Extracts the destination domain from the TLS <code>ClientHello</code> SNI extension on port <code>8891</code> (or authenticated HTTP <code>CONNECT</code> on port <code>8888</code>) without requiring custom CA certificates in application pods.</li>
         <li><strong>Optional Layer-7 HTTPS MITM Mode (<code>GHOSTLINK_MITM_CA_CERT</code>):</strong> When you mount an internal sub-CA certificate and key, GhostLink dynamically mints RFC 5280 leaf certificates in RAM, enforces <code>ALPN http/1.1</code> for full compatibility with official OpenAI, Anthropic, and Node.js SDKs, supports persistent HTTP/1.1 Keep-Alive &amp; chunked streams, safely decompresses <code>gzip</code>/<code>deflate</code> bodies (capped at 256 KB), and meters exact <code>prompt_tokens</code> and <code>completion_tokens</code>—even on <code>stream: true</code> (SSE) responses.</li>
+        <li><strong>Continuous Agent Overhead Trajectory Optimization:</strong> Groups outbound calls into per-agent execution sessions to uncover recurring inefficiencies across successful (<code>200 OK</code>) runs—such as agents repeatedly installing missing packages at runtime (<code>pypi.org</code>, <code>npmjs.com</code>) or taking excessive multi-turn reasoning loops—and generates concrete Dockerfile and parallel-tool fixes.</li>
     </ul>
 
     <h2>2. Quickstart Installation</h2>
@@ -140,7 +141,7 @@
   -e GHOSTLINK_ADMIN_PASSWORD="StrongAdminPassword2026!" \
   -e GHOSTLINK_PROXY_TOKEN="StrongProxyToken2026!" \
   -e GHOSTLINK_DB_ENCRYPTION_KEY="YourSecretPassphrase2026" \
-  ghcr.io/ainarsarhipovs/ghostlink-enterprise:3.2.3</pre>
+  ghcr.io/ainarsarhipovs/ghostlink-enterprise:3.3.0</pre>
 
     <h2>3. Environment Variables</h2>
     <div id="env-table-mount" class="table-wrap"></div>
