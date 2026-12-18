@@ -1578,8 +1578,7 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Cache-Control", "no-store, no-cache, must-revalidate, max-age=0")
-        if TLS_ENABLED:
-            self.send_header("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
+        self.send_header("Strict-Transport-Security", "max-age=31536000; includeSubDomains")
         self.send_header(
             "Content-Security-Policy",
             "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'self'; frame-ancestors 'none';",
@@ -2006,6 +2005,12 @@ _HTTP_SEMAPHORE = threading.BoundedSemaphore(512)
 class HardenedHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
     request_queue_size = 256
+    
+    def handle_error(self, request, client_address):
+        exc = sys.exc_info()[1]
+        if isinstance(exc, (ssl.SSLError, ConnectionResetError, BrokenPipeError)):
+            return
+        super().handle_error(request, client_address)
 
     def process_request(self, request, client_address):
         if not _HTTP_SEMAPHORE.acquire(blocking=False):

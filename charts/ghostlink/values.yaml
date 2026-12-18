@@ -2,15 +2,16 @@ replicaCount: 1
 
 image:
   repository: ghcr.io/ainarsarhipovs/ghostlink-enterprise
-  tag: "3.2.0"
+  tag: "3.2.1"
   pullPolicy: IfNotPresent
 
 license:
   key: "" # Required unless using security.existingSecret
 
 security:
-  existingSecret: "" # Enterprise Tier: Pre-existing K8s Secret (keys: license-key, admin-password, db-encryption-key, slack-webhook)
+  existingSecret: "" # Enterprise Tier: Pre-existing K8s Secret (keys: license-key, admin-password, proxy-token, db-encryption-key, slack-webhook)
   adminPassword: "" # Optional: Set dashboard password (auto-generates if blank)
+  proxyToken: "" # Optional: Set forward proxy auth token (auto-generates if blank)
   dbEncryptionKey: "" # Optional: Set passphrase to persist AES-256-GCM encrypted DB across restarts
   retentionDays: 7
   networkPolicy:
