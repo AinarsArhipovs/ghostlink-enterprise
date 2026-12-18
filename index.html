@@ -313,7 +313,7 @@
             <div class="window-bar">
                 <div class="dots">
                     <div class="dot r"></div><div class="dot y"></div><div class="dot g"></div>
-                    <span class="sandbox-badge">INTERACTIVE SANDBOX — TEST v3.1.1 AI &amp; FINOPS CONTROLS</span>
+                    <span class="sandbox-badge">INTERACTIVE SANDBOX — TEST v3.2.3 AI &amp; FINOPS CONTROLS</span>
                 </div>
                 <div style="display:flex;gap:6px;flex-wrap:wrap;">
                     <button id="sov-toggle-btn" class="sb-btn sb-btn-sim" onclick="toggleSovereign()">UK/EU Sovereign AI: OFF</button>
@@ -561,7 +561,7 @@
         {
             id: 0,
             endpoint: "https://openai.com",
-            category: "AI / LLM Inference • gpt-4o (148k tok)",
+            category: "AI / LLM • gpt-4o (148k tok)",
             caller: "support-agent (Python)",
             calls: 14200,
             latencyMs: 840,
@@ -574,13 +574,13 @@
             isSilentDegradation: false,
             isNatWaste: false,
             isPlainHttp: false,
-            fixTitle: "Surgical AI Loop & Sovereign Residency Fix (openai.com)",
-            fixCode: "# 1. Cilium eBPF Policy: Allow ONLY UK/EU Sovereign AI endpoints\napiVersion: cilium.io/v2\nkind: CiliumNetworkPolicy\nmetadata:\n  name: sovereign-ai-fqdn-guard-support-agent\nspec:\n  endpointSelector:\n    matchLabels:\n      app: support-agent\n  egress:\n    - toFQDNs:\n        - matchName: 'https://openai.com'\n\n# 2. Python Runtime Fix: Hard 15s timeout & max 2 retries\n@retry(stop=stop_after_attempt(2), wait=wait_exponential(min=1, max=4))\ndef call_llm_safely(client, payload):\n    return client.post('https://openai.com', json=payload, timeout=15.0)"
+            fixTitle: "Runtime Circuit Breaker & Standard K8s Egress Guard (https://openai.com)",
+            fixCode: "# 1. Python Fix: Hard 15s timeout & max 2 retries (prevents infinite agent loops)\\n@retry(stop=stop_after_attempt(2), wait=wait_exponential(min=1, max=4), reraise=True)\\ndef call_llm_safely(client, payload):\\n    return client.post('https://openai.com', json=payload, timeout=15.0)\\n\\n# 2. Standard Kubernetes NetworkPolicy (works on EKS, GKE & AKS)\\napiVersion: networking.k8s.io/v1\\nkind: NetworkPolicy\\nmetadata:\\n  name: block-support-agent-openai\\nspec:\\n  podSelector:\\n    matchLabels:\\n      app: support-agent\\n  policyTypes: [Egress]\\n  egress:\\n    - to:\\n        - ipBlock:\\n            cidr: 0.0.0.0/0\\n            except:\\n              - 104.18.32.47/32"
         },
         {
             id: 1,
             endpoint: "https://anthropic.com",
-            category: "AI / LLM Inference",
+            category: "AI / LLM • claude-3-7-sonnet (84k tok)",
             caller: "research-bot (Node.js)",
             calls: 6400,
             latencyMs: 5120,
@@ -593,8 +593,8 @@
             isSilentDegradation: true,
             isNatWaste: false,
             isPlainHttp: false,
-            fixTitle: "LLM SLA & Timeout Circuit Breaker (anthropic.com)",
-            fixCode: "# Enforce strict timeout & fallback routing when LLM latency exceeds 4,500ms\napiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata:\n  name: llm-sla-guard-research-bot"
+            fixTitle: "Node.js AbortSignal Timeout & LLM SLA Guard (https://anthropic.com)",
+            fixCode: "// 1. Node.js Fix: Hard 15s AbortSignal timeout\\nconst res = await fetch('https://anthropic.com', {\\n  method: 'POST',\\n  signal: AbortSignal.timeout(15000),\\n  headers: { 'x-api-key': process.env.ANTHROPIC_API_KEY, 'content-type': 'application/json' },\\n  body: JSON.stringify(payload)\\n});"
         },
         {
             id: 2,
@@ -794,7 +794,7 @@
         sandboxData.forEach(item => {
             const st = getItemStatus(item);
             if (currentFilter === "waste" && !st.isWaste) return;
-            if (currentFilter === "ai" && item.category !== "AI / LLM Inference") return;
+            if (currentFilter === "ai" && !item.category.startsWith("AI / LLM")) return;
             if (currentFilter === "security" && !st.isSec) return;
             if (q && !item.endpoint.toLowerCase().includes(q) && !item.caller.toLowerCase().includes(q)) return;
 

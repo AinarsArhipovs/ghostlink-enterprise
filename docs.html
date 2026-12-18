@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Documentation &amp; Quickstart | GhostLink Enterprise v3.1.1</title>
+    <title>Documentation &amp; Quickstart | GhostLink Enterprise v3.2.3</title>
     <style>
         :root {
             --bg: #090d16;
@@ -101,29 +101,35 @@
     </nav>
 
     <div class="doc-hero">
-        <div class="badge">RELEASE v3.1.1 • PRODUCTION DOCUMENTATION</div>
+        <div class="badge">RELEASE v3.2.3 • PRODUCTION DOCUMENTATION</div>
         <h1>GhostLink Technical Documentation &amp; Quickstart</h1>
         <p style="color:var(--muted);max-width:740px;">Self-hosted Kubernetes &amp; Docker AI Governance and Cloud FinOps Sidecar. Inspects outbound traffic at the Linux kernel layer with zero SDK changes, real LLM token metering, and zero-PII storage.</p>
     </div>
 
-    <h2>1. Architecture &amp; Inspection Modes</h2>
-    <p>GhostLink runs as a hardened Python 3.12 non-root container (<code>UID 10001</code>) with four dedicated listeners:</p>
+    <h2>1. Architecture &amp; Dual Inspection Modes</h2>
+    <p>GhostLink runs as a hardened Python 3.12 non-root container (<code>UID 1000</code>) with four dedicated listeners:</p>
     <div id="ports-table-mount" class="table-wrap"></div>
 
     <h3>Zero-Cert TLS SNI vs. Optional Layer-7 HTTPS MITM</h3>
     <ul>
-        <li><strong>Default Mode (Zero-Cert TLS SNI Passthrough):</strong> Extracts the destination domain from the TLS <code>ClientHello</code> SNI extension on port <code>8891</code> (or HTTP <code>CONNECT</code> on port <code>8888</code>) without requiring custom CA certificates in application pods.</li>
-        <li><strong>Optional Layer-7 HTTPS MITM Mode (<code>GHOSTLINK_MITM_CA_CERT</code>):</strong> When you mount your own internal sub-CA certificate and key, GhostLink dynamically mints RFC 5280 leaf certificates in RAM, verifies upstream TLS certificates, supports persistent HTTP/1.1 Keep-Alive &amp; chunked streams, decompresses <code>gzip</code>/<code>deflate</code> bodies (capped at 256 KB), and meters exact <code>prompt_tokens</code> and <code>completion_tokens</code>—even on <code>stream: true</code> (SSE) responses.</li>
+        <li><strong>Default Mode (Zero-Cert TLS SNI Passthrough):</strong> Extracts the destination domain from the TLS <code>ClientHello</code> SNI extension on port <code>8891</code> (or authenticated HTTP <code>CONNECT</code> on port <code>8888</code>) without requiring custom CA certificates in application pods.</li>
+        <li><strong>Optional Layer-7 HTTPS MITM Mode (<code>GHOSTLINK_MITM_CA_CERT</code>):</strong> When you mount an internal sub-CA certificate and key, GhostLink dynamically mints RFC 5280 leaf certificates in RAM, enforces <code>ALPN http/1.1</code> for full compatibility with official OpenAI, Anthropic, and Node.js SDKs, supports persistent HTTP/1.1 Keep-Alive &amp; chunked streams, safely decompresses <code>gzip</code>/<code>deflate</code> bodies (capped at 256 KB), and meters exact <code>prompt_tokens</code> and <code>completion_tokens</code>—even on <code>stream: true</code> (SSE) responses.</li>
     </ul>
 
     <h2>2. Quickstart Installation</h2>
     <h3>Option A: Kubernetes Helm Deployment (Recommended)</h3>
+    <p>Deploy as a zero-trust cluster proxy—or pass <code>--set sidecar.enabled=true</code> to automatically inject the <code>NET_ADMIN</code> <code>iptables</code> initContainer for zero-code transparent kernel interception:</p>
     <pre>helm install ghostlink oci://ghcr.io/ainarsarhipovs/charts/ghostlink \
   --namespace ghostlink-system \
   --create-namespace \
   --set license.key="GL-YOUR-LICENSE-KEY-HERE" \
   --set security.adminPassword="StrongAdminPassword2026!" \
-  --set security.dbEncryptionKey="YourSecretPassphrase2026"</pre>
+  --set security.proxyToken="StrongProxyToken2026!" \
+  --set security.dbEncryptionKey="YourSecretPassphrase2026" \
+  --set sidecar.enabled=true</pre>
+
+    <p>Open the HTTPS Executive Dashboard locally via port-forwarding (<code>https://localhost:8889</code>):</p>
+    <pre>kubectl port-forward -n ghostlink-system svc/ghostlink 8889:8889</pre>
 
     <h3>Option B: Single-Container Docker Deployment</h3>
     <pre>docker run -d \
@@ -132,98 +138,115 @@
   -p 8889:8889 \
   -e GHOSTLINK_LICENSE_KEY="GL-YOUR-LICENSE-KEY-HERE" \
   -e GHOSTLINK_ADMIN_PASSWORD="StrongAdminPassword2026!" \
+  -e GHOSTLINK_PROXY_TOKEN="StrongProxyToken2026!" \
   -e GHOSTLINK_DB_ENCRYPTION_KEY="YourSecretPassphrase2026" \
-  ghcr.io/ainarsarhipovs/ghostlink-enterprise:3.1.1</pre>
-  <h2>3. Environment Variables</h2>
-  <div id="env-table-mount" class="table-wrap"></div>
+  ghcr.io/ainarsarhipovs/ghostlink-enterprise:3.2.3</pre>
 
-  <h2>4. Safe 48-Hour Production Rollout Guide</h2>
-  <div class="card">
-      <p style="margin-bottom:10px;"><strong>Recommended Best Practice:</strong> Always validate GhostLink in staging before enforcing automated circuit breakers in production:</p>
-      <ul style="margin-bottom:0;">
-          <li><strong>Step 1 — Observe-Only Mode (First 48 Hours):</strong> Deploy in staging with <code>GHOSTLINK_AUTO_QUARANTINE=false</code> to inspect baseline AI token spend, latency, and AWS NAT egress without blocking traffic.</li>
-          <li><strong>Step 2 — Approve Authorized AI Vendors:</strong> Click <strong>Approve AI</strong> in the Executive Dashboard for authorized LLM endpoints so only unapproved Shadow AI calls trigger warnings.</li>
-          <li><strong>Step 3 — Configure Monthly Spend Caps &amp; Sovereign AI Mode:</strong> Set hard monthly spend limits (<code>£ / $ / €</code>) and optionally toggle <strong>UK/EU Sovereign AI: ON</strong> after verifying your SDKs target UK/EU regions (<code>eu-west-2</code>, <code>europe-west1</code>, <code>uksouth</code>).</li>
-          <li><strong>Step 4 — Enable Autonomous Protection:</strong> Set <code>GHOSTLINK_AUTO_QUARANTINE=true</code> (Enterprise tier) to automatically halt runaway AI agent retry storms and budget overruns. Clicking <strong>Release</strong> on any endpoint immediately lifts the block and resets its loop detection window.</li>
-      </ul>
-  </div>
+    <h2>3. Environment Variables</h2>
+    <div id="env-table-mount" class="table-wrap"></div>
 
-  <h2>5. Live End-to-End Verification (<code>selftest.py</code>)</h2>
-  <p>Every release includes <code>selftest.py</code>, which spins up a local HTTPS upstream server, mounts an ephemeral sub-CA, fires real Layer-7 MITM traffic, and verifies real-time <code>HTTP 451</code> circuit breaking:</p>
-  <pre>git clone https://github.com
+    <h2>4. Safe 48-Hour Production Rollout Guide</h2>
+    <div class="card">
+        <p style="margin-bottom:10px;"><strong>Recommended Best Practice:</strong> Always validate GhostLink in staging before enforcing automated circuit breakers in production:</p>
+        <ul style="margin-bottom:0;">
+            <li><strong>Step 1 — Observe-Only Mode (First 48 Hours):</strong> Deploy in staging with <code>GHOSTLINK_AUTO_QUARANTINE=false</code> to inspect baseline AI token spend, latency, and AWS NAT egress without blocking traffic.</li>
+            <li><strong>Step 2 — Approve Authorized AI Vendors:</strong> Click <strong>Approve AI</strong> in the Executive Dashboard for authorized LLM endpoints so only unapproved Shadow AI calls trigger warnings.</li>
+            <li><strong>Step 3 — Configure Monthly Spend Caps &amp; Sovereign AI Mode:</strong> Set hard monthly spend limits (<code>£ / $ / €</code>) and optionally toggle <strong>UK/EU Sovereign AI: ON</strong> after verifying your SDKs target UK/EU regions (<code>eu-west-2</code>, <code>europe-west1</code>, <code>uksouth</code>).</li>
+            <li><strong>Step 4 — Enable Autonomous Protection:</strong> Set <code>GHOSTLINK_AUTO_QUARANTINE=true</code> (Enterprise tier) to automatically halt runaway AI agent retry storms and budget overruns. Clicking <strong>Release</strong> on any endpoint immediately lifts the block and resets its rolling loop detection window.</li>
+        </ul>
+    </div>
+
+    <h2>5. Live End-to-End Verification (<code>selftest.py</code>)</h2>
+    <p>Every release includes <code>selftest.py</code>, which spins up a local HTTPS upstream server, mounts an ephemeral sub-CA, fires authenticated Layer-7 MITM traffic, verifies dynamic <code>gpt-4o</code> token metering, and confirms real-time <code>HTTP 451</code> loop blocking:</p>
+    <pre>git clone https://github.com
 cd ghostlink-enterprise
 python3 selftest.py</pre>
 
-  <h2>6. Zero-PII &amp; Enterprise Security Controls</h2>
-  <ul>
-      <li><strong>Zero-PII Architecture:</strong> Prompts, completions, and API keys are never logged or stored on disk. Only 12-character <code>SHA-256</code> payload hashes, token counts, byte volumes, and latency metrics are kept—encrypted at rest with <code>AES-256-GCM</code> (<code>PBKDF2-HMAC-SHA256</code>, 200k iterations).</li>
-      <li><strong>SSRF, DNS Rebinding &amp; Anti-Smuggling Hardening:</strong> Validates hostnames against strict RFC rules, pins DNS resolution to non-private IP space, blocks <code>HTTP 301/302</code> redirect SSRF, rejects <code>CL.TE</code> / duplicate <code>Content-Length</code> HTTP request smuggling, and caps chunked/gzip decompression streams.</li>
-      <li><strong>Supply Chain Integrity:</strong> Container images are built as non-root <code>UID 10001</code>, scanned via <strong>Trivy</strong> (blocking Critical/High CVEs), and cryptographically signed with <strong>Sigstore Cosign</strong> + CycloneDX SBOM attestation.</li>
-  </ul>
+    <h2>6. Zero-PII &amp; Enterprise Security Controls</h2>
+    <div id="security-list-mount" class="card"></div>
 
-  <footer>
-      <p>© 2026 GhostLink. All rights reserved. • <a href="index.html" style="color:#60a5fa;text-decoration:none;">Home</a> • <a href="terms.html" style="color:#60a5fa;text-decoration:none;">Terms, EULA &amp; Privacy Policy</a></p>
-  </footer>
+    <footer>
+        <p>© 2026 GhostLink. All rights reserved. • <a href="index.html" style="color:#60a5fa;text-decoration:none;">Home</a> • <a href="terms.html" style="color:#60a5fa;text-decoration:none;">Terms, EULA &amp; Privacy Policy</a></p>
+    </footer>
 </div>
 
 <script>
-  function buildTable(mountId, headers, rows) {
-      const tbl = document.createElement("table");
-      const thead = document.createElement("thead");
-      const htr = document.createElement("tr");
-      headers.forEach(h => {
-          const th = document.createElement("th");
-          th.textContent = h;
-          htr.appendChild(th);
-      });
-      thead.appendChild(htr);
-      tbl.appendChild(thead);
+    function buildTable(mountId, headers, rows) {
+        const tbl = document.createElement("table");
+        const thead = document.createElement("thead");
+        const htr = document.createElement("tr");
+        headers.forEach(h => {
+            const th = document.createElement("th");
+            th.textContent = h;
+            htr.appendChild(th);
+        });
+        thead.appendChild(htr);
+        tbl.appendChild(thead);
 
-      const tbody = document.createElement("tbody");
-      rows.forEach(r => {
-          const tr = document.createElement("tr");
-          r.forEach((cell, idx) => {
-              const td = document.createElement("td");
-              if (idx === 0) {
-                  const c = document.createElement("code");
-                  c.textContent = cell;
-                  td.appendChild(c);
-              } else {
-                  td.textContent = cell;
-              }
-              tr.appendChild(td);
-          });
-          tbody.appendChild(tr);
-      });
-      tbl.appendChild(tbody);
-      document.getElementById(mountId).appendChild(tbl);
-  }
+        const tbody = document.createElement("tbody");
+        rows.forEach(r => {
+            const tr = document.createElement("tr");
+            r.forEach((cell, idx) => {
+                const td = document.createElement("td");
+                if (idx === 0) {
+                    const c = document.createElement("code");
+                    c.textContent = cell;
+                    td.appendChild(c);
+                } else {
+                    td.textContent = cell;
+                }
+                tr.appendChild(td);
+            });
+            tbody.appendChild(tr);
+        });
+        tbl.appendChild(tbody);
+        document.getElementById(mountId).appendChild(tbl);
+    }
 
-  buildTable(
-      "ports-table-mount",
-      ["Port", "Protocol", "Bind Address", "Purpose"],
-      [
-          ["8888", "HTTP / HTTPS CONNECT", "0.0.0.0", "Standard forward proxy for apps configured via HTTP_PROXY / HTTPS_PROXY."],
-          ["8889", "HTTP / HTTPS (mTLS)", "0.0.0.0", "Executive FinOps & AI Governance Dashboard, /metrics, /fix, CSV/JSON exports & /healthz."],
-          ["8890", "Transparent HTTP", "127.0.0.1", "Kernel-level sidecar listener for iptables-redirected cleartext port 80 traffic."],
-          ["8891", "Transparent TLS (SNI / MITM)", "127.0.0.1", "Kernel-level sidecar listener extracting TLS SNI or performing optional Layer-7 MITM."]
-      ]
-  );
+    const secItems = [
+        ["Zero-PII Architecture: ", "Prompts, completions, and API keys are never logged or stored on disk. Only 12-character SHA-256 payload hashes, token counts, byte volumes, and latency metrics are kept—encrypted at rest with AES-256-GCM (0o600 file mode, PBKDF2-HMAC-SHA256 200k iterations)."],
+        ["Zero-Trust Transport & Auth: ", "Forward proxy port 8888 requires mandatory PROXY_TOKEN authentication, and dashboard port 8889 enforces HTTPS + HSTS out of the box with 5-strike IP lockout, hourly rotating CSRF tokens, and optional Enterprise Mutual TLS (mTLS)."],
+        ["SSRF, DNS Rebinding & Anti-Smuggling Hardening: ", "Pins DNS resolution to non-private IP space, blocks HTTP 301/302 redirect SSRF, rejects CL.TE / duplicate Content-Length HTTP request smuggling, and enforces 256 KB gzip decompression limits."],
+        ["Supply Chain Integrity: ", "Container images are built as non-root UID 1000, scanned via Trivy (blocking Critical/High CVEs), and cryptographically signed with Sigstore Cosign + CycloneDX SBOM attestation."]
+    ];
+    const secUl = document.createElement("ul");
+    secUl.style.marginBottom = "0";
+    secItems.forEach(pair => {
+        const li = document.createElement("li");
+        const strong = document.createElement("strong");
+        strong.textContent = pair[0];
+        li.appendChild(strong);
+        li.appendChild(document.createTextNode(pair[1]));
+        secUl.appendChild(li);
+    });
+    document.getElementById("security-list-mount").appendChild(secUl);
 
-  buildTable(
-      "env-table-mount",
-      ["Variable", "Required", "Default", "Description"],
-      [
-          ["GHOSTLINK_LICENSE_KEY", "Yes", "—", "Offline ECDSA P-256 signed license key (GL-...)."],
-          ["GHOSTLINK_ADMIN_PASSWORD", "Recommended", "Auto-generated", "Admin password for port 8889 Web UI."],
-          ["GHOSTLINK_DB_ENCRYPTION_KEY", "Recommended", "Ephemeral key", "Passphrase deriving the AES-256-GCM at-rest encryption key."],
-          ["GHOSTLINK_MITM_CA_CERT", "Optional", "—", "Path to customer sub-CA certificate to enable Layer-7 HTTPS token & loop inspection."],
-          ["GHOSTLINK_MITM_CA_KEY", "Optional", "—", "Path to customer sub-CA private key (loaded in RAM; leaf certs cached with 24h TTL)."],
-          ["GHOSTLINK_AUTO_QUARANTINE", "Optional", "true", "Enables autonomous circuit breakers on Enterprise licenses (true / false)."],
-          ["GHOSTLINK_SLACK_WEBHOOK", "Optional", "—", "Slack Incoming Webhook URL for real-time alerts and Monday 09:00 UTC digests."],
-          ["GHOSTLINK_MTLS_CA_CERT", "Optional (Ent)", "—", "CA certificate path to enforce Mutual TLS client-certificate auth on port 8889."]
-      ]
-  );
+    buildTable(
+        "ports-table-mount",
+        ["Port", "Protocol", "Bind Address", "Purpose"],
+        [
+            ["8888", "HTTP / HTTPS CONNECT", "0.0.0.0", "Authenticated forward proxy for apps configured via HTTP_PROXY / HTTPS_PROXY."],
+            ["8889", "HTTPS (HSTS + mTLS)", "0.0.0.0", "Encrypted Executive FinOps & AI Governance Dashboard, /metrics, /fix & CSV/JSON exports."],
+            ["8890", "Transparent HTTP", "127.0.0.1", "Kernel-level sidecar listener for iptables-redirected cleartext port 80 traffic."],
+            ["8891", "Transparent TLS (SNI / MITM)", "127.0.0.1", "Kernel-level sidecar listener extracting TLS SNI or performing optional Layer-7 MITM."]
+        ]
+    );
+
+    buildTable(
+        "env-table-mount",
+        ["Variable", "Required", "Default", "Description"],
+        [
+            ["GHOSTLINK_LICENSE_KEY", "Yes", "—", "Offline ECDSA P-256 signed license key (GL-...)."],
+            ["GHOSTLINK_ADMIN_PASSWORD", "Recommended", "Auto-generated", "Admin password for HTTPS port 8889 Web UI."],
+            ["GHOSTLINK_PROXY_TOKEN", "Recommended", "Auto-generated", "Mandatory Basic Auth token for forward proxy port 8888."],
+            ["GHOSTLINK_DB_ENCRYPTION_KEY", "Recommended", "Ephemeral key", "Passphrase deriving the AES-256-GCM at-rest encryption key."],
+            ["GHOSTLINK_MITM_CA_CERT", "Optional", "—", "Path to customer sub-CA certificate to enable Layer-7 HTTPS token & loop inspection."],
+            ["GHOSTLINK_MITM_CA_KEY", "Optional", "—", "Path to customer sub-CA private key (loaded in RAM; leaf certs cached with 24h TTL)."],
+            ["GHOSTLINK_AUTO_QUARANTINE", "Optional", "true", "Enables autonomous circuit breakers on Enterprise licenses (true / false)."],
+            ["GHOSTLINK_SLACK_WEBHOOK", "Optional", "—", "Slack Incoming Webhook URL for real-time alerts and Monday 09:00 UTC digests."],
+            ["GHOSTLINK_MTLS_CA_CERT", "Optional (Ent)", "—", "CA certificate path to enforce Mutual TLS client-certificate auth on port 8889."]
+        ]
+    );
 </script>
 </body>
 </html>
