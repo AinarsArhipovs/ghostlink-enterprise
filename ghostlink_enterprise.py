@@ -1890,12 +1890,14 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
             )
 
             cap_form = tag(
-                "form", "method='POST' action='/action/cap' style='display:flex;gap:4px;margin:0;'",
+                "form", "method='POST' action='/action/cap' style='display:flex;gap:4px;align-items:center;margin:0;'",
                 tag("input", f"type='hidden' name='csrf' value='{csrf}'", void=True)
                 + tag("input", f"type='hidden' name='endpoint' value='{safe_ep}'", void=True)
-                + tag("input", f"type='text' name='cap_gbp' value='{cap_val_str}' placeholder='{curr_sym}/mo' class='cap-input'", void=True)
+                + tag("span", "style='color:#8b949e;font-weight:700;font-size:13px;'", curr_sym)
+                + tag("input", f"type='text' name='cap_gbp' value='{cap_val_str}' placeholder='500/mo' class='cap-input'", void=True)
                 + tag("button", "type='submit' class='cap-btn'", "Set")
             )
+
             quarantine_form = tag(
                 "form", "method='POST' action='/action/quarantine' style='margin:0;'",
                 tag("input", f"type='hidden' name='csrf' value='{csrf}'", void=True)
@@ -1911,8 +1913,7 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
             rows_list.append(
                 tag(
                     "tr", "",
-                    tag("td", "class='mono'", safe_ep + tag("div", "style='font-size:11px;color:#8b949e;margin-top:2px;'", tag("td", "class='mono'", safe_ep + tag("div", "style='font-size:11px;color:#8b949e;margin-top:2px;'", f"{safe_cat}{token_tag} | {i['avg_ms']}ms avg"))
-))
+                    tag("td", "class='mono'", safe_ep + tag("div", "style='font-size:11px;color:#8b949e;margin-top:2px;'", f"{safe_cat}{token_tag} | {i['avg_ms']}ms avg"))
                     + tag("td", "", tag("span", "class='caller-tag'", safe_caller))
                     + tag("td", "", str(i["total_calls"]))
                     + tag("td", "class='waste'", waste_str)
