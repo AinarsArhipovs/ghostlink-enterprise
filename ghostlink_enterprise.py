@@ -431,6 +431,10 @@ def generate_remediation_snippet(endpoint: str, caller: str, category: str, diag
     avg_lat = int(stats_row[1] or 0)
     tot_tok = int(stats_row[2] or 0)
     det_model = str(stats_row[3] or "gpt-4o").strip() or "gpt-4o"
+    if not _SAFE_MODEL_RE.match(det_model):
+        det_model = "gpt-4o"
+    safe_fix_path = re.sub(r"[^a-zA-Z0-9._~:/?#\[\]@!$&()*+,;=%-]", "", real_path)[:120] or "/"
+    full_url = f"https://{host}{port_suffix}{safe_fix_path}" if endpoint.startswith("https://") else f"http://{host}{port_suffix}{safe_fix_path}"
 
     all_cidrs = list()
     if host != "invalid-host.local" and resolve_and_validate_target(host):
