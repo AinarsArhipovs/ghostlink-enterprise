@@ -18,7 +18,6 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
-
 class MockUpstreamHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         length = int(self.headers.get("Content-Length", 0))
@@ -45,7 +44,6 @@ class MockUpstreamHandler(BaseHTTPRequestHandler):
 
     def log_message(self, format, *args):
         pass
-
 
 def create_temp_ca(tmp_dir: str):
     ca_key = ec.generate_private_key(ec.SECP256R1())
@@ -76,15 +74,21 @@ def create_temp_ca(tmp_dir: str):
         ))
     return crt_path, key_path
 
-
 def send_https_via_proxy(proxy_port: int, target_host: str, target_port: int, path: str, body_dict: dict, ca_file: str):
     raw_sock = socket.create_connection(("127.0.0.1", proxy_port), timeout=5)
-    connect_req = f"CONNECT {target_host}:{target_port} HTTP/1.1\r\nHost: {target_host}:{target_port}\r\n\r\n".encode("ascii")
+    proxy_auth = base64.b64encode(b"ghostlink:selftest-token-2026").decode("ascii")
+    connect_req = (
+        f"CONNECT {target_host}:{target_port} HTTP/1.1\r\n"
+        f"Host: {target_host}:{target_port}\r\n"
+        f"Proxy-Authorization: Basic {proxy_auth}\r\n\r\n"
+    ).encode("ascii")
     raw_sock.sendall(connect_req)
     resp_line = raw_sock.recv(4096)
     if b"200" not in resp_line:
+        parts = resp_line.split(b" ")
+        code = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 451
         raw_sock.close()
-        return 451, b""
+        return code, b""
 
     ctx = ssl.create_default_context(cafile=ca_file)
     tls_sock = ctx.wrap_socket(raw_sock, server_hostname=target_host)
@@ -111,7 +115,6 @@ def send_https_via_proxy(proxy_port: int, target_host: str, target_port: int, pa
     status_code = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 500
     _, _, resp_body = raw_resp.partition(b"\r\n\r\n")
     return status_code, resp_body
-
 
 def run_selftest():
     vendor_dir = os.path.join(os.path.expanduser("~"), "Desktop", "ghostlink-vendor")
@@ -163,6 +166,7 @@ def run_selftest():
         env = os.environ.copy()
         env["GHOSTLINK_LICENSE_KEY"] = lic_key
         env["GHOSTLINK_ADMIN_PASSWORD"] = "SelfTestPass2026!"
+        env["GHOSTLINK_PROXY_TOKEN"] = "selftest-token-2026"
         env["GHOSTLINK_DB_PATH"] = db_path
         env["GHOSTLINK_ALLOW_PRIVATE"] = "true"
         env["GHOSTLINK_MITM_CA_CERT"] = ca_crt
@@ -172,7 +176,7 @@ def run_selftest():
         gl_proc = subprocess.Popen([sys.executable, "ghostlink_enterprise.py"], env=env)
         try:
             time.sleep(2.5)
-            print("[1/3] Firing 8 identical AI requests over Layer-7 HTTPS MITM...")
+            print("[1/3] Firing 8 identical AI requests over authenticated Layer-7 HTTPS MITM...")
             blocked_count = 0
             for idx in range(1, 9):
                 code, _ = send_https_via_proxy(
@@ -189,13 +193,13 @@ def run_selftest():
             for _ in range(5):
                 send_https_via_proxy(8888, "127.0.0.1", 9999, "/v1/degraded", {"model": "gpt-4o"}, ca_crt)
 
-            print("[3/3] Querying GhostLink /api/audit JSON report...")
+            print("[3/3] Querying GhostLink HTTPS /api/audit JSON report...")
             auth_b64 = base64.b64encode(b"admin:SelfTestPass2026!").decode("ascii")
-            audit_url = "http://" + "127.0.0.1:8889/api/audit"
+            audit_url = "https://" + "127.0.0.1:8889/api/audit"
             req = urllib.request.Request(audit_url, headers={"Authorization": f"Basic {auth_b64}"})
-            audit = json.loads(urllib.request.urlopen(req, timeout=5).read().decode("utf-8"))
+            audit = json.loads(urllib.request.urlopen(req, timeout=5, context=ssl._create_unverified_context()).read().decode("utf-8"))
 
-            print("\n=== GHOSTLINK v3.0.0 LIVE SELF-TEST RESULTS ===")
+            print("\n=== GHOSTLINK v3.2.0 LIVE SELF-TEST RESULTS ===")
             print(f"MITM L7 Inspection Active : {audit.get('mitm_l7_inspection')}")
             print(f"Annual Waste Detected     : £{audit.get('annual_savings_gbp'):,.2f}/yr")
             print(f"AI/Governance Issues      : {audit.get('zombie_endpoints')}")
@@ -205,12 +209,10 @@ def run_selftest():
             if blocked_count > 0:
                 print("\n[PASS] AI Agent Loop Breaker tripped in real time and blocked runaway calls with HTTP 451!")
             else:
-                print("\n[INFO] Loop calls metered; verify background watcher interval.")
+                print("\n[INFO] Loop calls metered.")
         finally:
             gl_proc.terminate()
             gl_proc.wait(timeout=5)
             up_httpd.shutdown()
 
-
-if globals().get("__name__") == "__main__":
-    run_selftest()
+run_selftest()

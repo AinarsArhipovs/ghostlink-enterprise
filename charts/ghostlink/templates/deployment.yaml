@@ -36,6 +36,8 @@ spec:
             - name: dashboard
               containerPort: {{ .Values.service.dashboardPort }}
           env:
+            - name: GHOSTLINK_DB_PATH
+              value: "/data/ghostlink_enterprise.db.enc"
             - name: GHOSTLINK_LICENSE_KEY
               valueFrom:
                 secretKeyRef:
@@ -53,6 +55,12 @@ spec:
                   name: {{ $secretName }}
                   key: admin-password
                   optional: true
+            - name: GHOSTLINK_PROXY_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secretName }}
+                  key: proxy-token
+                  optional: true
             - name: GHOSTLINK_DB_ENCRYPTION_KEY
               valueFrom:
                 secretKeyRef:
@@ -63,8 +71,16 @@ spec:
             httpGet:
               path: /healthz
               port: dashboard
+              scheme: HTTPS
             initialDelaySeconds: 5
             periodSeconds: 15
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: dashboard
+              scheme: HTTPS
+            initialDelaySeconds: 3
+            periodSeconds: 10
           volumeMounts:
             - name: audit-data
               mountPath: /data

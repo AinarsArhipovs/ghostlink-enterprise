@@ -74,6 +74,7 @@ MITM_ENABLED = bool(MITM_CA_CERT_FILE and MITM_CA_KEY_FILE)
 _MITM_CERT_CACHE = collections.OrderedDict()
 _MITM_MAX_CACHED_CERTS = 256
 _MITM_CERT_LOCK = threading.Lock()
+_MITM_SHARED_LEAF_KEY = ec.generate_private_key(ec.SECP256R1())
 
 if MITM_ENABLED:
     with open(MITM_CA_CERT_FILE, "rb") as _f:
@@ -99,7 +100,13 @@ else:
     AUTO_GENERATED_PWD = False
 
 CSRF_SECRET = secrets.token_bytes(32)
-PROXY_TOKEN = os.environ.get("GHOSTLINK_PROXY_TOKEN", "")
+_RAW_PROXY_TOKEN = os.environ.get("GHOSTLINK_PROXY_TOKEN", "").strip()
+if not _RAW_PROXY_TOKEN:
+    PROXY_TOKEN = secrets.token_urlsafe(18)
+    AUTO_GENERATED_PROXY_TOKEN = True
+else:
+    PROXY_TOKEN = _RAW_PROXY_TOKEN
+    AUTO_GENERATED_PROXY_TOKEN = False
 ALLOW_PRIVATE_TARGETS = os.environ.get("GHOSTLINK_ALLOW_PRIVATE", "false").lower() == "true"
 RETENTION_DAYS = int(os.environ.get("GHOSTLINK_RETENTION_DAYS", 7))
 
@@ -177,6 +184,10 @@ def _save_encrypted_db_locked():
     tmp_path = f"{DB_FILE}.tmp.{os.getpid()}"
     with open(tmp_path, "wb") as f:
         f.write(b"GLENC1" + nonce + ciphertext)
+    try:
+        os.chmod(tmp_path, 0o600)
+    except Exception:
+        pass
     os.replace(tmp_path, DB_FILE)
     _DB_DIRTY = False
 
@@ -304,14 +315,13 @@ def verify_csrf_token(token: str) -> bool:
 def is_ip_locked_out(client_ip: str) -> bool:
     now = time.time()
     with _AUTH_LOCK:
+        expired = [ip for ip, rec in _AUTH_FAILURES.items() if rec[1] != 0 and rec[1] <= now]
+        for ip in expired:
+            del _AUTH_FAILURES[ip]
         record = _AUTH_FAILURES.get(client_ip)
         if not record:
             return False
-        if record[1] > now:
-            return True
-        if record[1] != 0 and record[1] <= now:
-            del _AUTH_FAILURES[client_ip]
-        return False
+        return record[1] > now
 
 def record_auth_failure(client_ip: str, surface: str):
     now = time.time()
@@ -396,8 +406,23 @@ def generate_remediation_snippet(endpoint: str, caller: str, category: str, diag
     clean_workload = re.sub(r"[^a-zA-Z0-9-]", "-", caller.split(" ").pop(0)).strip("-")[:24] or "target-pod"
     is_node = "(Node.js)" in caller
 
-    resolved_ip = resolve_and_validate_target(host) if host != "invalid-host.local" else ""
-    cidr_block = f"{resolved_ip}/32" if (resolved_ip and resolved_ip != host) else "0.0.0.0/0"
+    all_cidrs = list()
+    if host != "invalid-host.local" and resolve_and_validate_target(host):
+        try:
+            for info in socket.getaddrinfo(host, None, socket.AF_INET):
+                sockaddr = info[4]
+                ip_val = next(iter(sockaddr), "")
+                if ip_val:
+                    cidr_str = f"{ip_val}/32"
+                    if cidr_str not in all_cidrs:
+                        all_cidrs.append(cidr_str)
+        except Exception:
+            pass
+    if not all_cidrs:
+        all_cidrs = ["0.0.0.0/0"]
+
+    except_yaml = "\n".join(f"              - {c}" for c in all_cidrs[:16])
+    cidr_summary = ", ".join(all_cidrs[:3])
 
     if "amazonaws.com" in host.lower():
         svc_hint = "s3" if "s3" in host.lower() else ("dynamodb" if "dynamodb" in host.lower() else "execute-api")
@@ -447,7 +472,7 @@ def generate_remediation_snippet(endpoint: str, caller: str, category: str, diag
         code = (
             f"{runtime_snippet}\n\n"
             f"# 2. Standard Kubernetes NetworkPolicy (works on EKS, GKE, AKS, Calico & Cilium)\n"
-            f"# Blocks {host} ({cidr_block}) while keeping all other pod egress open:\n"
+            f"# Blocks {host} ({cidr_summary}) while keeping all other pod egress open:\n"
             f"apiVersion: networking.k8s.io/v1\n"
             f"kind: NetworkPolicy\n"
             f"metadata:\n"
@@ -463,13 +488,13 @@ def generate_remediation_snippet(endpoint: str, caller: str, category: str, diag
             f"        - ipBlock:\n"
             f"            cidr: 0.0.0.0/0\n"
             f"            except:\n"
-            f"              - {cidr_block}"
+            f"{except_yaml}"
         )
         return title, code
 
-    title = f"Standard Kubernetes NetworkPolicy: Block {host} ({cidr_block})"
+    title = f"Standard Kubernetes NetworkPolicy: Block {host} ({cidr_summary})"
     code = (
-        f"# Valid on 100% of Kubernetes clusters (EKS, GKE, AKS) — blocks ONLY {host} ({cidr_block}):\n"
+        f"# Valid on 100% of Kubernetes clusters (EKS, GKE, AKS) — blocks ONLY {host} ({cidr_summary}):\n"
         f"apiVersion: networking.k8s.io/v1\n"
         f"kind: NetworkPolicy\n"
         f"metadata:\n"
@@ -485,7 +510,7 @@ def generate_remediation_snippet(endpoint: str, caller: str, category: str, diag
         f"        - ipBlock:\n"
         f"            cidr: 0.0.0.0/0\n"
         f"            except:\n"
-        f"              - {cidr_block}"
+        f"{except_yaml}"
     )
     return title, code
 
@@ -815,10 +840,8 @@ def get_mitm_ssl_context(hostname: str) -> ssl.SSLContext:
             _MITM_CERT_CACHE.move_to_end(hostname)
             return _MITM_CERT_CACHE[hostname]
 
-        leaf_key = ec.generate_private_key(ec.SECP256R1())
         subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, hostname)])
         now = datetime.now(timezone.utc)
-
         try:
             san_entry = x509.IPAddress(ipaddress.ip_address(hostname))
         except ValueError:
@@ -828,13 +851,13 @@ def get_mitm_ssl_context(hostname: str) -> ssl.SSLContext:
             x509.CertificateBuilder()
             .subject_name(subject)
             .issuer_name(_MITM_CA_CERT.subject)
-            .public_key(leaf_key.public_key())
+            .public_key(_MITM_SHARED_LEAF_KEY.public_key())
             .serial_number(x509.random_serial_number())
             .not_valid_before(now - timedelta(minutes=5))
             .not_valid_after(now + timedelta(hours=24))
             .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
             .add_extension(x509.SubjectAlternativeName([san_entry]), critical=False)
-            .add_extension(x509.SubjectKeyIdentifier.from_public_key(leaf_key.public_key()), critical=False)
+            .add_extension(x509.SubjectKeyIdentifier.from_public_key(_MITM_SHARED_LEAF_KEY.public_key()), critical=False)
         )
         try:
             builder = builder.add_extension(
@@ -851,13 +874,14 @@ def get_mitm_ssl_context(hostname: str) -> ssl.SSLContext:
             os.chmod(tmp_cert, 0o600)
             with os.fdopen(fd, "wb") as f:
                 f.write(leaf_cert.public_bytes(serialization.Encoding.PEM))
-                f.write(leaf_key.private_bytes(
+                f.write(_MITM_SHARED_LEAF_KEY.private_bytes(
                     serialization.Encoding.PEM,
                     serialization.PrivateFormat.TraditionalOpenSSL,
                     serialization.NoEncryption(),
                 ))
             ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+            ctx.set_alpn_protocols(["http/1.1"])
             ctx.load_cert_chain(certfile=tmp_cert)
         finally:
             if os.path.exists(tmp_cert):
@@ -958,6 +982,7 @@ def relay_mitm_https_stream(raw_client_sock: socket.socket, host: str, pinned_ip
         custom_up_ca = os.environ.get("GHOSTLINK_UPSTREAM_CA_BUNDLE", "")
         up_ctx = ssl.create_default_context(cafile=custom_up_ca if custom_up_ca else None)
         up_ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        up_ctx.set_alpn_protocols(["http/1.1"])
         raw_up = socket.create_connection((pinned_ip, port), timeout=10)
         up_sock = up_ctx.wrap_socket(raw_up, server_hostname=host)
         up_sock.settimeout(30)
@@ -1052,8 +1077,8 @@ def relay_mitm_https_stream(raw_client_sock: socket.socket, host: str, pinned_ip
             status_line = resp_hdr_block.split(b"\r\n", 1)[0].decode("latin1", errors="ignore")
             st_parts = status_line.split(" ")
             real_status = int(st_parts[1]) if len(st_parts) >= 2 and st_parts[1].isdigit() else 200
+            resp_content_len = 0 if (m_method.upper() == "HEAD" or real_status in range(100, 200) or real_status in (204, 304)) else None
 
-            resp_content_len = None
             resp_chunked = False
             server_wants_close = False
             for hline in resp_hdr_block[:-4].split(b"\r\n")[1:]:
@@ -1149,6 +1174,8 @@ def handle_transparent_tls_client(client_sock: socket.socket, client_addr: tuple
     t0 = time.monotonic()
     try:
         orig_ip, orig_port = get_original_destination(client_sock)
+        if not orig_ip:
+            return
         first_chunk = client_sock.recv(4096, socket.MSG_PEEK if MITM_ENABLED else 0)
         if not first_chunk:
             return
@@ -2020,15 +2047,52 @@ def background_watcher():
             pass
         time.sleep(5)
 
+def _create_ephemeral_ui_tls_context() -> ssl.SSLContext:
+    ui_key = ec.generate_private_key(ec.SECP256R1())
+    subject = issuer = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "ghostlink-dashboard.local")])
+    now = datetime.now(timezone.utc)
+    ui_cert = (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(issuer)
+        .public_key(ui_key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(minutes=5))
+        .not_valid_after(now + timedelta(days=365))
+        .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+        .add_extension(x509.SubjectAlternativeName([x509.DNSName("localhost"), x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]), critical=False)
+        .sign(ui_key, hashes.SHA256())
+    )
+    fd, tmp_pem = tempfile.mkstemp(prefix="gl_ui_", suffix=".pem")
+    try:
+        os.chmod(tmp_pem, 0o600)
+        with os.fdopen(fd, "wb") as f:
+            f.write(ui_cert.public_bytes(serialization.Encoding.PEM))
+            f.write(ui_key.private_bytes(
+                serialization.Encoding.PEM,
+                serialization.PrivateFormat.TraditionalOpenSSL,
+                serialization.NoEncryption(),
+            ))
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        ctx.load_cert_chain(certfile=tmp_pem)
+        return ctx
+    finally:
+        if os.path.exists(tmp_pem):
+            os.remove(tmp_pem)
+
 def run_server(port, handler, bind_addr: str = "0.0.0.0", use_tls: bool = False, require_mtls: bool = False):
     httpd = HardenedHTTPServer((bind_addr, port), handler)
     if use_tls:
-        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
-        ctx.load_cert_chain(certfile=TLS_CERT_FILE, keyfile=TLS_KEY_FILE)
-        if require_mtls:
-            ctx.verify_mode = ssl.CERT_REQUIRED
-            ctx.load_verify_locations(cafile=MTLS_CA_FILE)
+        if TLS_ENABLED:
+            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+            ctx.load_cert_chain(certfile=TLS_CERT_FILE, keyfile=TLS_KEY_FILE)
+            if require_mtls:
+                ctx.verify_mode = ssl.CERT_REQUIRED
+                ctx.load_verify_locations(cafile=MTLS_CA_FILE)
+        else:
+            ctx = _create_ephemeral_ui_tls_context()
         httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True)
     httpd.serve_forever()
 
@@ -2038,17 +2102,17 @@ def main():
         security_audit_log("MITM_CA_LOADED", f"Layer-7 HTTPS MITM inspection enabled using CA subject: {_MITM_CA_CERT.subject.rfc4514_string()}")
     print(f"[*] Asymmetric License Verified: {LICENSE_INFO['org']} ({LICENSE_INFO['tier']})")
     print(f"[*] Storage Encryption Active: {DB_KEY_MODE} ({DB_FILE})")
-    print(f"[*] Inspection Mode: {'Layer-7 HTTPS MITM + TLS SNI' if MITM_ENABLED else 'Zero-Cert TLS SNI Passthrough'}")
-    print(f"[*] Listeners: Proxy=0.0.0.0:8888 | UI=0.0.0.0:8889 (mTLS={'ON' if MTLS_ENABLED else 'OFF'}) | Sidecar=127.0.0.1:8890/8891")
+    print(f"[*] Inspection Mode: {'Layer-7 HTTPS MITM + TLS SNI (HTTP/1.1 ALPN)' if MITM_ENABLED else 'Zero-Cert TLS SNI Passthrough'}")
+    print(f"[*] Listeners: Proxy=0.0.0.0:{PROXY_PORT} (Auth=ON) | UI=https://0.0.0.0:{DASHBOARD_PORT} (mTLS={'ON' if MTLS_ENABLED else 'OFF'}) | Sidecar=127.0.0.1:{TRANSPARENT_HTTP_PORT}/{TRANSPARENT_TLS_PORT}")
     if AUTO_GENERATED_PWD:
         print(f"[!] GHOSTLINK_ADMIN_PASSWORD not set. Generated one-time admin password: {ADMIN_PASSWORD}")
+    if AUTO_GENERATED_PROXY_TOKEN:
+        print(f"[!] GHOSTLINK_PROXY_TOKEN not set. Generated mandatory proxy token: {PROXY_TOKEN}")
     threading.Thread(target=background_watcher, daemon=True).start()
     threading.Thread(target=run_server, args=(PROXY_PORT, GhostProxyHandler, "0.0.0.0", False, False), daemon=True).start()
     threading.Thread(target=run_server, args=(TRANSPARENT_HTTP_PORT, GhostProxyHandler, "127.0.0.1", False, False), daemon=True).start()
     threading.Thread(target=start_transparent_tls_listener, daemon=True).start()
-    run_server(DASHBOARD_PORT, DashboardUIHandler, bind_addr="0.0.0.0", use_tls=TLS_ENABLED, require_mtls=MTLS_ENABLED)
+    run_server(DASHBOARD_PORT, DashboardUIHandler, bind_addr="0.0.0.0", use_tls=True, require_mtls=MTLS_ENABLED)
 
 if globals().get("__name__") == "__main__":
     main()
-
-
