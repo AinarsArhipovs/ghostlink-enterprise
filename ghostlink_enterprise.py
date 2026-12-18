@@ -881,7 +881,7 @@ def log_request(endpoint, method, caller, status_code, body_bytes, latency_ms: i
         parsed_ep = urllib.parse.urlparse(endpoint if "://" in endpoint else f"https://{endpoint}")
         host_only = f"https://{parsed_ep.hostname}:{parsed_ep.port or 443}" if parsed_ep.hostname else endpoint
         _check_realtime_budget_cap(endpoint, host_only)
-        if AUTO_QUARANTINE_ACTIVE and detect_ai_agent_retry_loop(endpoint):
+        if AUTO_QUARANTINE_ACTIVE and not is_quarantined(host_only) and detect_ai_agent_retry_loop(endpoint):
             set_quarantine(host_only, active=True, mode="AILOOP")
 
 _PACKAGE_WORKAROUND_DOMAINS = (
@@ -961,7 +961,7 @@ def detect_ai_agent_retry_loop(endpoint: str) -> bool:
         return False
     cutoff = max(time.time() - 60.0, get_released_cutoff(endpoint))
     rows = db_execute(
-        "SELECT payload_hash, bytes_transferred FROM traffic_log WHERE endpoint = ? AND timestamp >= ? ORDER BY id ASC",
+        "SELECT payload_hash, bytes_transferred FROM traffic_log WHERE endpoint = ? AND method != 'CACHE_HIT' AND timestamp >= ? ORDER BY id ASC",
         (endpoint, cutoff),
         fetch="all",
     )
@@ -1239,6 +1239,7 @@ def prune_oversized_tool_json(endpoint: str, content_type: str, body_bytes: byte
         pass
     return body_bytes
 
+PRUNE_JSON_ENABLED = os.environ.get("GHOSTLINK_PRUNE_JSON", "true").strip().lower() == "true"
 LOOP_GUARDRAIL_MODE = os.environ.get("GHOSTLINK_LOOP_MODE", "steer").strip().lower()
 
 def relay_mitm_https_stream(raw_client_sock: socket.socket, host: str, pinned_ip: str, port: int, caller: str, t0: float):
@@ -1352,7 +1353,7 @@ def relay_mitm_https_stream(raw_client_sock: socket.socket, host: str, pinned_ip
                 if cached_resp:
                     client_tls.sendall(cached_resp)
                     elapsed_ms = max(1, int((time.monotonic() - req_t0) * 1000))
-                    log_request(full_endpoint, m_method, caller, 200, full_req_body, elapsed_ms, resp_bytes=b'{"usage":{"prompt_tokens":0,"completion_tokens":0}}')
+                    log_request(full_endpoint, "CACHE_HIT", caller, 200, full_req_body, elapsed_ms, resp_bytes=b'{"usage":{"prompt_tokens":0,"completion_tokens":0}}')
                     if client_wants_close:
                         return
                     continue
@@ -1381,6 +1382,7 @@ def relay_mitm_https_stream(raw_client_sock: socket.socket, host: str, pinned_ip
 
             resp_chunked = False
             server_wants_close = False
+            has_sig_header = False
             resp_content_type = ""
             resp_content_encoding = ""
             for hline in resp_hdr_block[:-4].split(b"\r\n")[1:]:
@@ -1396,15 +1398,19 @@ def relay_mitm_https_stream(raw_client_sock: socket.socket, host: str, pinned_ip
                     resp_content_type = hline.split(b":", 1)[1].strip().decode("latin1", errors="ignore")
                 elif low.startswith(b"content-encoding:"):
                     resp_content_encoding = hline.split(b":", 1)[1].strip().decode("latin1", errors="ignore")
+                elif low.startswith((b"x-signature:", b"x-hub-signature", b"digest:", b"x-webhook-signature:")):
+                    has_sig_header = True
                 elif low.startswith(b"connection:") and b"close" in low:
                     server_wants_close = True
 
             resp_sample = bytearray()
             resp_tail = bytearray()
 
-            # Engine 3: Automatic JSON Tool-Output Pruning for >16KB uncompressed JSON tool responses
+            # Engine 3: Automatic JSON Tool-Output Pruning for >16KB unsigned JSON tool responses
             if (
-                not resp_chunked
+                PRUNE_JSON_ENABLED
+                and not has_sig_header
+                and not resp_chunked
                 and not resp_content_encoding
                 and resp_content_len is not None
                 and 16384 <= resp_content_len <= 524288
@@ -1835,7 +1841,7 @@ def analyze_traffic():
             est_annual_cost = round(est_monthly_cost * 12.0, 2)
 
         parsed_ep = urllib.parse.urlparse(endpoint if "://" in endpoint else f"https://{endpoint}")
-        host_only = f"https://{parsed_ep.hostname}:443" if parsed_ep.hostname else endpoint
+        host_only = f"https://{parsed_ep.hostname}:{parsed_ep.port or 443}" if parsed_ep.hostname else endpoint
 
         q_mode = quarantined_map.get(endpoint) or quarantined_map.get(host_only)
         is_q = q_mode is not None

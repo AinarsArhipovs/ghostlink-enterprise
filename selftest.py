@@ -188,7 +188,7 @@ def run_selftest():
             for idx in range(1, 9):
                 code, resp_body = send_https_via_proxy(
                     8888, "127.0.0.1", 9999, "/v1/chat/completions",
-                    {"model": "gpt-4o", "messages": [{"role": "user", "content": "stuck retry loop"}]},
+                    {"model": "gpt-4o", "temperature": 0.7, "messages": [{"role": "user", "content": "stuck retry loop"}]},
                     ca_crt,
                 )
                 steered = b"GhostLink Autonomous Guardrail" in resp_body
