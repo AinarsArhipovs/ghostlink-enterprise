@@ -796,6 +796,31 @@ def extract_ai_token_usage(endpoint: str, resp_bytes: bytes) -> tuple:
     return detected_model, p_tok, c_tok, round(cost_gbp, 6)
 
 
+def _check_realtime_budget_cap(endpoint: str, host_only: str):
+    budget_caps = get_budget_caps_map()
+    cap_val = budget_caps.get(endpoint) or budget_caps.get(host_only)
+    if cap_val is None:
+        return
+    _, _, rate = get_active_currency()
+    cutoff = get_released_cutoff(endpoint)
+    row = db_execute(
+        """SELECT COUNT(*), SUM(bytes_transferred), MIN(timestamp), MAX(timestamp), SUM(exact_cost_gbp)
+           FROM traffic_log WHERE endpoint = ? AND timestamp >= ?""",
+        (endpoint, cutoff),
+        fetch="one",
+    )
+    if not row or not row[0]:
+        return
+    total_calls, total_bytes, first_seen, last_seen, sum_exact_gbp = row
+    elapsed_hours = max((float(last_seen) - float(first_seen)) / 3600.0, 1 / 60.0)
+    if (sum_exact_gbp or 0.0) > 0:
+        est_monthly_gbp = (float(sum_exact_gbp) / elapsed_hours) * HOURS_PER_MONTH
+    else:
+        _, est_monthly_gbp, _ = classify_endpoint_economics(endpoint, int(total_calls), int(total_bytes or 0), elapsed_hours)
+
+    if (est_monthly_gbp * rate) > cap_val:
+        set_quarantine(host_only, active=True, mode="BUDGET")
+
 def log_request(endpoint, method, caller, status_code, body_bytes, latency_ms: int = 0, resp_bytes: bytes = b""):
     payload_hash = hashlib.sha256(body_bytes).hexdigest()[:12]
     token_source = resp_bytes if resp_bytes else body_bytes
@@ -806,11 +831,12 @@ def log_request(endpoint, method, caller, status_code, body_bytes, latency_ms: i
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (endpoint, method, caller, status_code, payload_hash, len(body_bytes), int(latency_ms), time.time(), model_name, p_tok, c_tok, exact_cost),
     )
-    if AUTO_QUARANTINE_ACTIVE and status_code != 451 and detect_ai_agent_retry_loop(endpoint):
+    if status_code != 451:
         parsed_ep = urllib.parse.urlparse(endpoint if "://" in endpoint else f"https://{endpoint}")
         host_only = f"https://{parsed_ep.hostname}:{parsed_ep.port or 443}" if parsed_ep.hostname else endpoint
-        set_quarantine(host_only, active=True, mode="AILOOP")
-
+        _check_realtime_budget_cap(endpoint, host_only)
+        if AUTO_QUARANTINE_ACTIVE and detect_ai_agent_retry_loop(endpoint):
+            set_quarantine(host_only, active=True, mode="AILOOP")
 
 def detect_ai_agent_retry_loop(endpoint: str) -> bool:
     if not is_ai_endpoint(endpoint):
@@ -1189,6 +1215,12 @@ def handle_transparent_tls_client(client_sock: socket.socket, client_addr: tuple
             return
 
         target_label = f"https://{display_host}:{target_port}"
+        if is_sovereign_eu_mode() and is_non_eu_ai_endpoint(display_host):
+            if AUTO_QUARANTINE_ACTIVE:
+                set_quarantine(target_label, active=True, mode="RESIDENCY")
+            log_request(target_label, "TRANSPARENT_TLS", caller, 451, b"SOVEREIGN_AI_BLOCKED", 0)
+            security_audit_log("SOVEREIGN_AI_BLOCKED", f"Blocked non-UK/EU AI egress to {target_label}", client_ip)
+            return
 
         if is_quarantined(target_label):
             log_request(target_label, "TRANSPARENT_TLS", caller, 200, b"QUARANTINED", 0)
@@ -1309,6 +1341,14 @@ class GhostProxyHandler(BaseHTTPRequestHandler):
         host, _, port_str = self.path.partition(":")
         port = int(port_str) if port_str else 443
         target_label = f"https://{host}:{port}"
+
+        if is_sovereign_eu_mode() and is_non_eu_ai_endpoint(host):
+            if AUTO_QUARANTINE_ACTIVE:
+                set_quarantine(target_label, active=True, mode="RESIDENCY")
+            log_request(target_label, "CONNECT", caller, 451, b"SOVEREIGN_AI_BLOCKED", 0)
+            security_audit_log("SOVEREIGN_AI_BLOCKED", f"Blocked non-UK/EU AI CONNECT to {target_label}", client_ip)
+            self.send_error(451, "GhostLink UK/EU Sovereign AI Policy: Blocked non-UK/EU AI endpoint.")
+            return
 
         if is_quarantined(target_label):
             log_request(target_label, "CONNECT", caller, 200, b"QUARANTINED", 0)
@@ -2090,16 +2130,17 @@ def _create_ephemeral_ui_tls_context() -> ssl.SSLContext:
 def run_server(port, handler, bind_addr: str = "0.0.0.0", use_tls: bool = False, require_mtls: bool = False):
     httpd = HardenedHTTPServer((bind_addr, port), handler)
     if use_tls:
+        if TLS_ENABLED and os.path.isfile(TLS_CERT_FILE) and os.path.isfile(TLS_KEY_FILE):
             ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             ctx.minimum_version = ssl.TLSVersion.TLSv1_2
             ctx.load_cert_chain(certfile=TLS_CERT_FILE, keyfile=TLS_KEY_FILE)
             if require_mtls:
                 ctx.verify_mode = ssl.CERT_REQUIRED
                 ctx.load_verify_locations(cafile=MTLS_CA_FILE)
-            else:
-                ctx = _create_ephemeral_ui_tls_context()
-            httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True)
-            httpd.serve_forever()
+        else:
+            ctx = _create_ephemeral_ui_tls_context()
+        httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True)
+    httpd.serve_forever()
 
 def main():
     init_db()

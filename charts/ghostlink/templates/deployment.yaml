@@ -58,6 +58,10 @@ spec:
           env:
             - name: GHOSTLINK_DB_PATH
               value: "/data/ghostlink_enterprise.db.enc"
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
             - name: GHOSTLINK_LICENSE_KEY
               valueFrom:
                 secretKeyRef:
