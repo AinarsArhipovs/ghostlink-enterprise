@@ -24,15 +24,13 @@ class MockUpstreamHandler(BaseHTTPRequestHandler):
         if length > 0:
             self.rfile.read(length)
 
-        if self.path == "/v1/chat/completions":
+        if self.path in ("/v1/chat/completions", "/v1/messages"):
             payload = json.dumps({
                 "id": "chatcmpl-test",
                 "model": "gpt-4o",
-                "usage": {"prompt_tokens": 1000 + (length * 10), "completion_tokens": 500 + length},
+                "usage": {"prompt_tokens": 1200 + (length * 5), "completion_tokens": 600 + length},
                 "choices": [{"message": {"role": "assistant", "content": "Verified real token metering response."}}],
             }).encode("utf-8")
-        elif self.path == "/v1/degraded":
-            payload = b'{"choices":[{"message":{"content":""}}]}'
         else:
             payload = b'{"status":"ok"}'
 
@@ -73,6 +71,38 @@ def create_temp_ca(tmp_dir: str):
             serialization.NoEncryption(),
         ))
     return crt_path, key_path
+
+def start_mock_https_server(port: int, ca_crt: str, ca_key: str, tmp_dir: str):
+    httpd = HTTPServer(("127.0.0.1", port), MockUpstreamHandler)
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    srv_key = ec.generate_private_key(ec.SECP256R1())
+    with open(ca_crt, "rb") as f:
+        ca_c = x509.load_pem_x509_certificate(f.read())
+    with open(ca_key, "rb") as f:
+        ca_k = serialization.load_pem_private_key(f.read(), password=None)
+    now = datetime.datetime.now(datetime.timezone.utc)
+    srv_cert = (
+        x509.CertificateBuilder()
+        .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "127.0.0.1")]))
+        .issuer_name(ca_c.subject)
+        .public_key(srv_key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - datetime.timedelta(minutes=5))
+        .not_valid_after(now + datetime.timedelta(days=1))
+        .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+        .add_extension(x509.SubjectAlternativeName([x509.DNSName("localhost"), x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]), critical=False)
+        .add_extension(x509.SubjectKeyIdentifier.from_public_key(srv_key.public_key()), critical=False)
+        .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(ca_k.public_key()), critical=False)
+        .sign(ca_k, hashes.SHA256())
+    )
+    srv_pem = os.path.join(tmp_dir, f"mock_up_{port}.pem")
+    with open(srv_pem, "wb") as f:
+        f.write(srv_cert.public_bytes(serialization.Encoding.PEM))
+        f.write(srv_key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.TraditionalOpenSSL, serialization.NoEncryption()))
+    ctx.load_cert_chain(certfile=srv_pem)
+    httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    return httpd
 
 def send_https_via_proxy(proxy_port: int, target_host: str, target_port: int, path: str, body_dict: dict, ca_file: str):
     raw_sock = socket.create_connection(("127.0.0.1", proxy_port), timeout=5)
@@ -133,35 +163,8 @@ def run_selftest():
         ca_crt, ca_key = create_temp_ca(tmp_dir)
         db_path = os.path.join(tmp_dir, "selftest.db.enc")
 
-        up_httpd = HTTPServer(("127.0.0.1", 9999), MockUpstreamHandler)
-        up_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        srv_key = ec.generate_private_key(ec.SECP256R1())
-        with open(ca_crt, "rb") as f:
-            ca_c = x509.load_pem_x509_certificate(f.read())
-        with open(ca_key, "rb") as f:
-            ca_k = serialization.load_pem_private_key(f.read(), password=None)
-        now = datetime.datetime.now(datetime.timezone.utc)
-        srv_cert = (
-            x509.CertificateBuilder()
-            .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "127.0.0.1")]))
-            .issuer_name(ca_c.subject)
-            .public_key(srv_key.public_key())
-            .serial_number(x509.random_serial_number())
-            .not_valid_before(now - datetime.timedelta(minutes=5))
-            .not_valid_after(now + datetime.timedelta(days=1))
-            .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
-            .add_extension(x509.SubjectAlternativeName([x509.DNSName("localhost"), x509.IPAddress(ipaddress.ip_address("127.0.0.1"))]), critical=False)
-            .add_extension(x509.SubjectKeyIdentifier.from_public_key(srv_key.public_key()), critical=False)
-            .add_extension(x509.AuthorityKeyIdentifier.from_issuer_public_key(ca_k.public_key()), critical=False)
-            .sign(ca_k, hashes.SHA256())
-        )
-        srv_pem = os.path.join(tmp_dir, "mock_up.pem")
-        with open(srv_pem, "wb") as f:
-            f.write(srv_cert.public_bytes(serialization.Encoding.PEM))
-            f.write(srv_key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.TraditionalOpenSSL, serialization.NoEncryption()))
-        up_ctx.load_cert_chain(certfile=srv_pem)
-        up_httpd.socket = up_ctx.wrap_socket(up_httpd.socket, server_side=True)
-        threading.Thread(target=up_httpd.serve_forever, daemon=True).start()
+        up_loop = start_mock_https_server(9999, ca_crt, ca_key, tmp_dir)
+        up_overhead = start_mock_https_server(9998, ca_crt, ca_key, tmp_dir)
 
         env = os.environ.copy()
         env["GHOSTLINK_LICENSE_KEY"] = lic_key
@@ -176,7 +179,7 @@ def run_selftest():
         gl_proc = subprocess.Popen([sys.executable, "ghostlink_enterprise.py"], env=env)
         try:
             time.sleep(2.5)
-            print("[1/3] Firing 8 identical AI requests over authenticated Layer-7 HTTPS MITM...")
+            print("[1/3] Firing 8 identical AI requests to port 9999 (testing Loop Breaker)...")
             blocked_count = 0
             for idx in range(1, 9):
                 code, _ = send_https_via_proxy(
@@ -184,14 +187,21 @@ def run_selftest():
                     {"model": "gpt-4o", "messages": [{"role": "user", "content": "stuck retry loop"}]},
                     ca_crt,
                 )
-                print(f"      Call #{idx}: HTTP {code}")
+                print(f"      Loop Call #{idx}: HTTP {code}")
                 if code == 451:
                     blocked_count += 1
-                time.sleep(0.8)
+                time.sleep(0.5)
 
-            print("[2/3] Firing 5 degraded empty-stub LLM responses...")
-            for _ in range(5):
-                send_https_via_proxy(8888, "127.0.0.1", 9999, "/v1/degraded", {"model": "gpt-4o"}, ca_crt)
+            print("[2/3] Firing 8 distinct-prompt LLM calls to port 9998 (testing Agent Overhead)...")
+            varied_lengths = [40, 190, 85, 240, 110, 310, 95, 220]
+            for turn, pad_len in enumerate(varied_lengths, start=1):
+                code, _ = send_https_via_proxy(
+                    8888, "127.0.0.1", 9998, "/v1/messages",
+                    {"model": "gpt-4o", "messages": [{"role": "user", "content": f"Step {turn}: " + ("a" * pad_len)}]},
+                    ca_crt,
+                )
+                print(f"      Session Turn #{turn}: HTTP {code}")
+                time.sleep(0.2)
 
             print("[3/3] Querying GhostLink HTTPS /api/audit JSON report...")
             auth_b64 = base64.b64encode(b"admin:SelfTestPass2026!").decode("ascii")
@@ -199,20 +209,25 @@ def run_selftest():
             req = urllib.request.Request(audit_url, headers={"Authorization": f"Basic {auth_b64}"})
             audit = json.loads(urllib.request.urlopen(req, timeout=5, context=ssl._create_unverified_context()).read().decode("utf-8"))
 
-            print("\n=== GHOSTLINK v3.2.0 LIVE SELF-TEST RESULTS ===")
+            print("\n=== GHOSTLINK v3.3.0 LIVE SELF-TEST RESULTS ===")
             print(f"MITM L7 Inspection Active : {audit.get('mitm_l7_inspection')}")
             print(f"Annual Waste Detected     : £{audit.get('annual_savings_gbp'):,.2f}/yr")
             print(f"AI/Governance Issues      : {audit.get('zombie_endpoints')}")
+            overhead_detected = False
             for ep in audit.get("endpoints", []):
-                print(f" -> {ep['endpoint']} | Model: {ep.get('detected_model') or 'N/A'} | Tokens: {ep.get('total_tokens')} | Status: {ep['diagnosis']}")
+                diag = ep["diagnosis"]
+                if "AGENT OVERHEAD" in diag:
+                    overhead_detected = True
+                print(f" -> {ep['endpoint']} | Model: {ep.get('detected_model') or 'N/A'} | Tokens: {ep.get('total_tokens')} | Status: {diag}")
 
-            if blocked_count > 0:
-                print("\n[PASS] AI Agent Loop Breaker tripped in real time and blocked runaway calls with HTTP 451!")
+            if blocked_count > 0 and overhead_detected:
+                print("\n[PASS] Both AI Agent Loop Breaker (HTTP 451) AND Agent Overhead Trajectory Detector verified live!")
             else:
-                print("\n[INFO] Loop calls metered.")
+                print(f"\n[INFO] blocked_count={blocked_count}, overhead_detected={overhead_detected}")
         finally:
             gl_proc.terminate()
             gl_proc.wait(timeout=5)
-            up_httpd.shutdown()
+            up_loop.shutdown()
+            up_overhead.shutdown()
 
 run_selftest()
