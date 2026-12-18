@@ -72,8 +72,12 @@ def create_temp_ca(tmp_dir: str):
         ))
     return crt_path, key_path
 
+class QuietHTTPServer(HTTPServer):
+    def handle_error(self, request, client_address):
+        pass
+
 def start_mock_https_server(port: int, ca_crt: str, ca_key: str, tmp_dir: str):
-    httpd = HTTPServer(("127.0.0.1", port), MockUpstreamHandler)
+    httpd = QuietHTTPServer(("127.0.0.1", port), MockUpstreamHandler)
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     srv_key = ec.generate_private_key(ec.SECP256R1())
     with open(ca_crt, "rb") as f:
@@ -182,13 +186,14 @@ def run_selftest():
             print("[1/3] Firing 8 identical AI requests to port 9999 (testing Loop Breaker)...")
             blocked_count = 0
             for idx in range(1, 9):
-                code, _ = send_https_via_proxy(
+                code, resp_body = send_https_via_proxy(
                     8888, "127.0.0.1", 9999, "/v1/chat/completions",
                     {"model": "gpt-4o", "messages": [{"role": "user", "content": "stuck retry loop"}]},
                     ca_crt,
                 )
-                print(f"      Loop Call #{idx}: HTTP {code}")
-                if code == 451:
+                steered = b"GhostLink Autonomous Guardrail" in resp_body
+                print(f"      Loop Call #{idx}: HTTP {code}" + (" [STEERED: Loop-Escape Guardrail]" if steered else ""))
+                if code == 451 or steered:
                     blocked_count += 1
                 time.sleep(0.5)
 
@@ -209,7 +214,7 @@ def run_selftest():
             req = urllib.request.Request(audit_url, headers={"Authorization": f"Basic {auth_b64}"})
             audit = json.loads(urllib.request.urlopen(req, timeout=5, context=ssl._create_unverified_context()).read().decode("utf-8"))
 
-            print("\n=== GHOSTLINK v3.3.0 LIVE SELF-TEST RESULTS ===")
+            print("\n=== GHOSTLINK v3.4.0 LIVE SELF-TEST RESULTS ===")
             print(f"MITM L7 Inspection Active : {audit.get('mitm_l7_inspection')}")
             print(f"Annual Waste Detected     : £{audit.get('annual_savings_gbp'):,.2f}/yr")
             print(f"AI/Governance Issues      : {audit.get('zombie_endpoints')}")

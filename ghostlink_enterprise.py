@@ -24,6 +24,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zlib
+from collections import OrderedDict
 from datetime import datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -1111,8 +1112,137 @@ def _stream_chunked_http(src_sock: ssl.SSLSocket, dst_sock: ssl.SSLSocket, initi
         for data_chunk in _recv_exact_bytes(src_sock, chunk_size + 2, initial_buf, sample_buf, tail_buf):
             dst_sock.sendall(data_chunk)
 
+_LLM_CACHE_LOCK = threading.Lock()
+_LLM_RESPONSE_CACHE = OrderedDict()
+_LLM_MAX_CACHE_ENTRIES = 512
+_LLM_CACHE_TTL_SECONDS = 3600.0
+_CACHE_HITS_TOTAL = 0
+_PRUNED_BYTES_SAVED = 0
+
+def _compute_deterministic_llm_cache_key(endpoint: str, req_body: bytes) -> str:
+    """Returns a SHA-256 cache key ONLY if the request is a deterministic (temperature <= 0.2) non-streaming AI call."""
+    if not is_ai_endpoint(endpoint) or not req_body or len(req_body) > MAX_MITM_SAMPLE_BYTES:
+        return ""
+    try:
+        idx = req_body.find(b"{")
+        if idx == -1:
+            return ""
+        data = json.loads(req_body[idx:].decode("utf-8", errors="ignore"))
+        if not isinstance(data, dict) or data.get("stream") is True:
+            return ""
+        temp = float(data.get("temperature", 0.0))
+        if temp > 0.2:
+            return ""
+        canonical = json.dumps(data, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        return hashlib.sha256(f"{endpoint}:".encode("utf-8") + canonical).hexdigest()
+    except Exception:
+        return ""
+
+def _get_cached_llm_response(cache_key: str) -> bytes:
+    global _CACHE_HITS_TOTAL
+    if not cache_key:
+        return b""
+    now = time.time()
+    with _LLM_CACHE_LOCK:
+        entry = _LLM_RESPONSE_CACHE.get(cache_key)
+        if not entry:
+            return b""
+        expires_at, raw_http_resp = entry
+        if expires_at <= now:
+            del _LLM_RESPONSE_CACHE[cache_key]
+            return b""
+        _LLM_RESPONSE_CACHE.move_to_end(cache_key)
+        _CACHE_HITS_TOTAL += 1
+        return raw_http_resp
+
+def _store_cached_llm_response(cache_key: str, raw_http_resp: bytes):
+    if not cache_key or not raw_http_resp or len(raw_http_resp) > 65536:
+        return
+    with _LLM_CACHE_LOCK:
+        if len(_LLM_RESPONSE_CACHE) >= _LLM_MAX_CACHE_ENTRIES and cache_key not in _LLM_RESPONSE_CACHE:
+            _LLM_RESPONSE_CACHE.popitem(last=False)
+        _LLM_RESPONSE_CACHE[cache_key] = (time.time() + _LLM_CACHE_TTL_SECONDS, raw_http_resp)
+
+def build_loop_escape_response(endpoint: str) -> bytes:
+    """Generates a valid HTTP 200 OpenAI/Anthropic assistant steering message so stuck agents break out gracefully."""
+    guidance = (
+        "[GhostLink Autonomous Guardrail]: You have repeated this exact request multiple times without progress. "
+        "Do NOT retry this same tool call or prompt again. Summarize the blocker and proceed to the next step."
+    )
+    if "/messages" in endpoint.lower() or "anthropic" in endpoint.lower():
+        payload = {
+            "id": "msg_ghostlink_guardrail",
+            "type": "message",
+            "role": "assistant",
+            "model": "ghostlink-guardrail",
+            "content": [{"type": "text", "text": guidance}],
+            "stop_reason": "end_turn",
+            "usage": {"input_tokens": 0, "output_tokens": 0},
+        }
+    else:
+        payload = {
+            "id": "chatcmpl-ghostlink-guardrail",
+            "object": "chat.completion",
+            "created": int(time.time()),
+            "model": "ghostlink-guardrail",
+            "choices": [{
+                "index": 0,
+                "message": {"role": "assistant", "content": guidance},
+                "finish_reason": "stop",
+            }],
+            "usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
+        }
+    body = json.dumps(payload).encode("utf-8")
+    return (
+        b"HTTP/1.1 200 OK\r\n"
+        b"Content-Type: application/json\r\n"
+        b"X-GhostLink-Guardrail: loop-escape\r\n"
+        b"Connection: close\r\n"
+        + f"Content-Length: {len(body)}\r\n\r\n".encode("ascii")
+        + body
+    )
+
+def _prune_json_node(node, depth: int = 0):
+    if depth > 8:
+        return node
+    if isinstance(node, dict):
+        cleaned = dict()
+        for k, v in node.items():
+            if v is None or v == "" or v == list() or v == dict():
+                continue
+            cleaned[k] = _prune_json_node(v, depth + 1)
+        return cleaned
+    if isinstance(node, list):
+        trimmed = [_prune_json_node(item, depth + 1) for item in node[:25]]
+        if len(node) > 25:
+            trimmed.append(f"... [{len(node) - 25} items pruned by GhostLink]")
+        return trimmed
+    if isinstance(node, str) and len(node) > 1500:
+        return node[:1500] + f"... [{len(node) - 1500} chars pruned by GhostLink]"
+    return node
+
+def prune_oversized_tool_json(endpoint: str, content_type: str, body_bytes: bytes) -> bytes:
+    """Compacts >16KB external JSON tool responses (stripping nulls, whitespace & huge blobs) to cut LLM context bloat."""
+    global _PRUNED_BYTES_SAVED
+    if is_ai_endpoint(endpoint) or "json" not in content_type.lower():
+        return body_bytes
+    if len(body_bytes) < 16384 or len(body_bytes) > 524288:
+        return body_bytes
+    try:
+        parsed = json.loads(body_bytes.decode("utf-8"))
+        pruned = _prune_json_node(parsed)
+        compact = json.dumps(pruned, separators=(",", ":")).encode("utf-8")
+        if len(compact) < len(body_bytes):
+            _PRUNED_BYTES_SAVED += (len(body_bytes) - len(compact))
+            return compact
+    except Exception:
+        pass
+    return body_bytes
+
+LOOP_GUARDRAIL_MODE = os.environ.get("GHOSTLINK_LOOP_MODE", "steer").strip().lower()
+
 def relay_mitm_https_stream(raw_client_sock: socket.socket, host: str, pinned_ip: str, port: int, caller: str, t0: float):
-    """Terminates TLS locally via customer CA, verifies upstream TLS, and supports multi-request HTTP/1.1 Keep-Alive."""
+    """Terminates TLS locally via customer CA, enforces active AI optimizations, and relays HTTP/1.1 Keep-Alive."""
     client_tls = None
     up_sock = None
     client_buf = bytearray()
@@ -1155,7 +1285,13 @@ def relay_mitm_https_stream(raw_client_sock: socket.socket, host: str, pinned_ip
             safe_path = m_path[:120] if m_path.startswith("/") else "/"
             full_endpoint = f"https://{host}{safe_path}" if port == 443 else f"https://{host}:{port}{safe_path}"
 
-            if is_quarantined(host_label) or is_quarantined(full_endpoint):
+            q_mode = get_quarantined_map().get(host_label) or get_quarantined_map().get(full_endpoint)
+            if q_mode is not None:
+                if q_mode == "AILOOP" and LOOP_GUARDRAIL_MODE == "steer" and is_ai_endpoint(full_endpoint):
+                    steer_resp = build_loop_escape_response(full_endpoint)
+                    client_tls.sendall(steer_resp)
+                    log_request(full_endpoint, m_method, caller, 200, b"GHOSTLINK_LOOP_STEER", 1)
+                    return
                 stub = b'{"error":{"message":"Blocked by GhostLink FinOps/AI Circuit Breaker","type":"ghostlink_quarantined"}}'
                 resp_hdr = (
                     b"HTTP/1.1 451 Unavailable For Legal Reasons\r\n"
@@ -1200,13 +1336,31 @@ def relay_mitm_https_stream(raw_client_sock: socket.socket, host: str, pinned_ip
             if (req_content_len or 0) > MAX_BODY_BYTES:
                 return
 
-            up_sock.sendall(raw_hdr_block)
             req_sample = bytearray()
+            req_body_chunks = list()
             if req_chunked:
+                up_sock.sendall(raw_hdr_block)
                 _stream_chunked_http(client_tls, up_sock, client_buf, req_sample)
             elif (req_content_len or 0) > 0:
                 for chunk in _recv_exact_bytes(client_tls, req_content_len, client_buf, req_sample):
-                    up_sock.sendall(chunk)
+                    req_body_chunks.append(chunk)
+                full_req_body = b"".join(req_body_chunks)
+
+                # Engine 1: Zero-PII Deterministic LLM Response Cache (2ms HIT, 0 tokens spent)
+                cache_key = _compute_deterministic_llm_cache_key(full_endpoint, full_req_body)
+                cached_resp = _get_cached_llm_response(cache_key)
+                if cached_resp:
+                    client_tls.sendall(cached_resp)
+                    elapsed_ms = max(1, int((time.monotonic() - req_t0) * 1000))
+                    log_request(full_endpoint, m_method, caller, 200, full_req_body, elapsed_ms, resp_bytes=b'{"usage":{"prompt_tokens":0,"completion_tokens":0}}')
+                    if client_wants_close:
+                        return
+                    continue
+
+                up_sock.sendall(raw_hdr_block)
+                up_sock.sendall(full_req_body)
+            else:
+                up_sock.sendall(raw_hdr_block)
 
             while b"\r\n\r\n" not in up_buf:
                 if len(up_buf) > 65536:
@@ -1219,7 +1373,6 @@ def relay_mitm_https_stream(raw_client_sock: socket.socket, host: str, pinned_ip
             resp_hdr_end = up_buf.find(b"\r\n\r\n")
             resp_hdr_block = bytes(up_buf[:resp_hdr_end + 4])
             del up_buf[:resp_hdr_end + 4]
-            client_tls.sendall(resp_hdr_block)
 
             status_line = resp_hdr_block.split(b"\r\n", 1)[0].decode("latin1", errors="ignore")
             st_parts = status_line.split(" ")
@@ -1228,6 +1381,8 @@ def relay_mitm_https_stream(raw_client_sock: socket.socket, host: str, pinned_ip
 
             resp_chunked = False
             server_wants_close = False
+            resp_content_type = ""
+            resp_content_encoding = ""
             for hline in resp_hdr_block[:-4].split(b"\r\n")[1:]:
                 low = hline.lower()
                 if low.startswith(b"content-length:"):
@@ -1237,28 +1392,62 @@ def relay_mitm_https_stream(raw_client_sock: socket.socket, host: str, pinned_ip
                         pass
                 elif low.startswith(b"transfer-encoding:") and b"chunked" in low:
                     resp_chunked = True
+                elif low.startswith(b"content-type:"):
+                    resp_content_type = hline.split(b":", 1)[1].strip().decode("latin1", errors="ignore")
+                elif low.startswith(b"content-encoding:"):
+                    resp_content_encoding = hline.split(b":", 1)[1].strip().decode("latin1", errors="ignore")
                 elif low.startswith(b"connection:") and b"close" in low:
                     server_wants_close = True
 
             resp_sample = bytearray()
             resp_tail = bytearray()
-            if resp_chunked:
-                _stream_chunked_http(up_sock, client_tls, up_buf, resp_sample, resp_tail)
-            elif resp_content_len is not None:
-                for chunk in _recv_exact_bytes(up_sock, resp_content_len, up_buf, resp_sample, resp_tail):
-                    client_tls.sendall(chunk)
+
+            # Engine 3: Automatic JSON Tool-Output Pruning for >16KB uncompressed JSON tool responses
+            if (
+                not resp_chunked
+                and not resp_content_encoding
+                and resp_content_len is not None
+                and 16384 <= resp_content_len <= 524288
+                and not is_ai_endpoint(full_endpoint)
+                and "json" in resp_content_type.lower()
+            ):
+                raw_tool_chunks = list(_recv_exact_bytes(up_sock, resp_content_len, up_buf, resp_sample, resp_tail))
+                raw_tool_body = b"".join(raw_tool_chunks)
+                pruned_body = prune_oversized_tool_json(full_endpoint, resp_content_type, raw_tool_body)
+                new_hdr_lines = []
+                for hline in resp_hdr_block[:-4].split(b"\r\n"):
+                    if not hline.lower().startswith(b"content-length:"):
+                        new_hdr_lines.append(hline)
+                new_hdr_lines.append(f"Content-Length: {len(pruned_body)}".encode("ascii"))
+                new_hdr_lines.append(b"X-GhostLink-Pruned: true")
+                client_tls.sendall(b"\r\n".join(new_hdr_lines) + b"\r\n\r\n" + pruned_body)
             else:
-                while True:
-                    if up_buf:
-                        chunk = bytes(up_buf)
-                        up_buf.clear()
-                    else:
-                        chunk = up_sock.recv(8192)
-                        if not chunk:
-                            break
-                    _record_sample_window(chunk, resp_sample, resp_tail)
-                    client_tls.sendall(chunk)
-                server_wants_close = True
+                client_tls.sendall(resp_hdr_block)
+                if resp_chunked:
+                    _stream_chunked_http(up_sock, client_tls, up_buf, resp_sample, resp_tail)
+                elif resp_content_len is not None:
+                    full_resp_chunks = list()
+                    for chunk in _recv_exact_bytes(up_sock, resp_content_len, up_buf, resp_sample, resp_tail):
+                        client_tls.sendall(chunk)
+                        if real_status == 200 and not req_chunked and (req_content_len or 0) > 0 and resp_content_len <= 49152:
+                            full_resp_chunks.append(chunk)
+                    if full_resp_chunks and not server_wants_close:
+                        c_key = _compute_deterministic_llm_cache_key(full_endpoint, b"".join(req_body_chunks))
+                        if c_key:
+                            cached_hdr = resp_hdr_block[:-4] + b"\r\nX-GhostLink-Cache: HIT\r\n\r\n"
+                            _store_cached_llm_response(c_key, cached_hdr + b"".join(full_resp_chunks))
+                else:
+                    while True:
+                        if up_buf:
+                            chunk = bytes(up_buf)
+                            up_buf.clear()
+                        else:
+                            chunk = up_sock.recv(8192)
+                            if not chunk:
+                                break
+                        _record_sample_window(chunk, resp_sample, resp_tail)
+                        client_tls.sendall(chunk)
+                    server_wants_close = True
 
             elapsed_ms = int((time.monotonic() - req_t0) * 1000)
             combined_resp = bytes(resp_sample) + (b"\n" + bytes(resp_tail) if resp_tail else b"")
@@ -1471,10 +1660,12 @@ class GhostProxyHandler(BaseHTTPRequestHandler):
             self.send_error(451, "GhostLink UK/EU Sovereign AI Policy: Blocked non-UK/EU AI endpoint.")
             return
 
-        if is_quarantined(target_label):
-            log_request(target_label, "CONNECT", caller, 200, b"QUARANTINED", 0)
-            self.send_error(451, "GhostLink Quarantine Active: Outbound tunnel blocked by FinOps policy.")
-            return
+        q_conn_mode = get_quarantined_map().get(target_label)
+        if q_conn_mode is not None:
+            if not (q_conn_mode == "AILOOP" and LOOP_GUARDRAIL_MODE == "steer" and MITM_ENABLED):
+                log_request(target_label, "CONNECT", caller, 200, b"QUARANTINED", 0)
+                self.send_error(451, "GhostLink Quarantine Active: Outbound tunnel blocked by FinOps policy.")
+                return
 
         pinned_ip = resolve_and_validate_target(host)
         if not pinned_ip:
@@ -1660,7 +1851,7 @@ def analyze_traffic():
         if is_q:
             mode_labels = {
                 "BUDGET": "BUDGET CAP TRIPPED",
-                "AILOOP": "AI AGENT LOOP BREAKER",
+                "AILOOP": "AI AGENT LOOP BREAKER (Loop-Escape Steering)" if LOOP_GUARDRAIL_MODE == "steer" else "AI AGENT LOOP BREAKER (Spend Stopped)",
                 "RESIDENCY": "SOVEREIGN AI BLOCKED",
                 "AUTO": "AUTO-QUARANTINED",
             }
