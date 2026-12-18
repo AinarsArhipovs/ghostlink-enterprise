@@ -338,6 +338,9 @@ def record_auth_failure(client_ip: str, surface: str):
         count, _ = _AUTH_FAILURES.get(client_ip, [0, 0.0])
         count += 1
         lock_until = (now + LOCKOUT_SECONDS) if count >= MAX_AUTH_FAILURES else 0.0
+        if len(_AUTH_FAILURES) >= 10000 and client_ip not in _AUTH_FAILURES:
+            oldest_ip = next(iter(_AUTH_FAILURES))
+            del _AUTH_FAILURES[oldest_ip]
         _AUTH_FAILURES[client_ip] = [count, lock_until]
     if lock_until > 0:
         security_audit_log("BRUTE_FORCE_LOCKOUT", f"IP locked for {LOCKOUT_SECONDS}s on {surface}", client_ip)
@@ -1468,6 +1471,7 @@ class GhostProxyHandler(BaseHTTPRequestHandler):
                 elapsed_ms = int((time.monotonic() - t0) * 1000)
                 log_request(target_url, method, caller, status, resp_body, elapsed_ms)
                 self.send_response(status)
+                self.send_header("X-Content-Type-Options", "nosniff")
                 self.end_headers()
                 self.wfile.write(resp_body)
         except urllib.error.HTTPError as e:
@@ -1825,13 +1829,17 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
             return
 
         if req_path == "/api/export.csv":
+            def _safe_csv(val):
+                s = str(val)
+                return f"'{s}" if s and s[0] in ("=", "+", "-", "@") else s
+
             output = io.StringIO()
             writer = csv.writer(output)
             writer.writerow(["Destination Endpoint", "Category", "Primary Caller", "Total Calls", "Avg Latency ms", "Bandwidth KB", "Est Annual Waste GBP", "Diagnosis", "Quarantined"])
             for i in report:
                 writer.writerow([
-                    i["endpoint"], i["category"], i["top_caller"], i["total_calls"], i["avg_ms"],
-                    i["data_kb"], i["est_annual_waste"], i["diagnosis"], i["is_quarantined"]
+                    _safe_csv(i["endpoint"]), i["category"], _safe_csv(i["top_caller"]), i["total_calls"], i["avg_ms"],
+                    i["data_kb"], i["est_annual_waste"], _safe_csv(i["diagnosis"]), i["is_quarantined"]
                 ])
             self.send_response(200)
             self.send_header("Content-Type", "text/csv; charset=utf-8")
