@@ -87,20 +87,16 @@ spec:
                   name: {{ $secretName }}
                   key: db-encryption-key
                   optional: true
-          livenessProbe:
-            httpGet:
-              path: /healthz
-              port: dashboard
-              scheme: HTTPS
-            initialDelaySeconds: 5
-            periodSeconds: 15
-          readinessProbe:
-            httpGet:
-              path: /healthz
-              port: dashboard
-              scheme: HTTPS
-            initialDelaySeconds: 3
-            periodSeconds: 10
+        livenessProbe:
+         tcpSocket:
+           port: dashboard
+         initialDelaySeconds: 5
+         periodSeconds: 15
+        readinessProbe:
+         tcpSocket:
+           port: dashboard
+         initialDelaySeconds: 3
+         periodSeconds: 10
           volumeMounts:
             - name: audit-data
               mountPath: /data
