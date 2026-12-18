@@ -357,20 +357,22 @@
     </section>
 
     <section id="how-it-works" class="section">
-        <h2 class="section-title">Real Outbound Control Without Code Changes</h2>
-        <p class="section-sub">Drop GhostLink into Kubernetes or Docker as a network sidecar or authenticated forward proxy—inspect traffic, meter real token spend, and trip circuit breakers in milliseconds.</p>
+        <div class="section-header">
+            <h2>Built for Uncommon AI Agent &amp; Cloud Infrastructure Bugs</h2>
+            <p>Standard APM tools cost <span class="dyn-money" data-gbp="50000">£50,000</span>/year and miss network-level AI agent failure modes. GhostLink protects your cluster at the Linux kernel layer.</p>
+        </div>
         <div class="grid-3">
             <div class="card">
-                <h3>1. Real LLM Token &amp; Loop Metering</h3>
-                <p>Optional Layer-7 HTTPS MITM extracts exact <code>prompt_tokens</code> and <code>completion_tokens</code> across OpenAI, Anthropic, Gemini, and DeepSeek—even on <code>gzip</code> and <code>stream: true</code> SSE responses—and cuts off runaway retry loops with <code>HTTP 451</code>.</p>
+                <h3>1. AI Agent Retry &amp; Context-Bloat Breaker</h3>
+                <p>Detects autonomous LangChain/AutoGen agents stuck in infinite retry storms or monotonic context-window bloat within 60 seconds—tripping the circuit breaker before API credits burn overnight.</p>
             </div>
             <div class="card">
-                <h3>2. Zero-Cert TLS SNI &amp; Kernel Sidecar</h3>
-                <p>Prefer zero certificates in your pods? GhostLink inspects TLS <code>ClientHello</code> SNI hostnames and kernel <code>iptables</code> redirects out of the box—catching Go, Rust, Python, and Node.js traffic that ignores <code>HTTP_PROXY</code>.</p>
+                <h3>2. Silent LLM Degradation &amp; Refusal Radar</h3>
+                <p>Catches AI endpoints that still return <code>200 OK</code> while silently degrading into empty refusal stubs (<code>&lt;120B</code>) or <code>&gt;4,500ms</code> reasoning stalls that hang worker threads.</p>
             </div>
             <div class="card">
-                <h3>3. UK/EU Residency &amp; Spend Caps</h3>
-                <p>Enforce UK/EU sovereign AI regions (<code>eu-west-2</code>, <code>europe-west1</code>, <code>uksouth</code>), set hard monthly spend limits (<code>£ / $ / €</code>) per service, and generate copy-paste AWS VPC Endpoint and Kubernetes <code>NetworkPolicy</code> fixes.</p>
+                <h3>3. UK/EU Sovereign AI Data Residency Guard</h3>
+                <p>Toggle <strong>UK/EU Sovereign AI Mode</strong> to detect and block developers accidentally routing sensitive prompts to US AI endpoints instead of UK/EU sovereign regions.</p>
             </div>
         </div>
     </section>
@@ -413,38 +415,36 @@
         </div>
         <div class="pricing-grid">
             <div class="price-card">
-                <div>
-                    <h3>Growth Team</h3>
-                    <p>For startups &amp; scaling engineering teams.</p>
-                    <div class="price-amount" id="price-growth">£1,490 <span>/ year</span></div>
-                    <ul class="price-list">
-                        <li>Up to 3 production clusters</li>
-                        <li>Kernel sidecar &amp; TLS SNI inspection</li>
-                        <li>Real LLM token &amp; cost metering</li>
-                        <li>Hard monthly spend caps</li>
-                        <li>Zero-PII AES-256-GCM storage</li>
-                    </ul>
-                </div>
-                <a href="https://buy.stripe.com/8x2bIT8nN1GuetYdk0bo400" class="btn btn-outline" style="width:100%;text-align:center;">Buy Growth License →</a>
+                <h3>Growth Team</h3>
+                <p style="color: var(--muted); font-size: 14px;">Full kernel-level visibility, AI loop detection &amp; Terraform fix generator for scaling teams.</p>
+                <div class="price"><span id="price-growth" style="font-size:inherit;color:inherit;font-weight:inherit;">£1,490</span> <span>/ year</span></div>
+                <div class="plan-divider" style="color: var(--muted);">Included Core Capabilities</div>
+                <ul class="features">
+                    <li><strong>Up to 3 Production Clusters / Nodes</strong></li>
+                    <li>Kernel Transparent Sidecar (<code>iptables</code> + TLS SNI)</li>
+                    <li>AI Agent Retry-Loop &amp; Silent LLM Degradation Radar</li>
+                    <li>UK/EU Sovereign AI Data Residency Toggle &amp; Budget Caps</li>
+                    <li>1-Click Terraform &amp; Kubernetes Fix Code Generator</li>
+                    <li>AES-256-GCM Encrypted Storage &amp; Zero-PII Core</li>
+                    <li>One-Click CSV &amp; JSON Compliance Audit Exports</li>
+                </ul>
+                <a id="buy-growth-btn" href="https://buy.stripe.com/8x2bIT8nN1GuetYdk0bo400" class="btn btn-outline" style="width: 100%;">Buy Growth License</a>
             </div>
 
             <div class="price-card featured">
-                <div>
-                    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-                        <h3 style="margin:0;">Enterprise Unlimited</h3>
-                        <span style="background:#1d4ed8;color:#dbeafe;font-size:11px;font-weight:700;padding:3px 9px;border-radius:999px;">MOST POPULAR</span>
-                    </div>
-                    <p>For multi-cluster &amp; regulated production workloads.</p>
-                    <div class="price-amount" id="price-enterprise">£3,990 <span>/ year</span></div>
-                    <ul class="price-list">
-                        <li>Unlimited clusters &amp; nodes</li>
-                        <li>Everything in Growth Team</li>
-                        <li>24/7 autonomous AI loop breaker</li>
-                        <li>UK/EU Sovereign AI enforcement</li>
-                        <li>Native Prometheus <code>/metrics</code> &amp; mTLS</li>
-                    </ul>
-                </div>
-                <a href="https://buy.stripe.com/aFadR17jJgBoadI5Rybo401" class="btn btn-primary" style="width:100%;text-align:center;">Buy Enterprise License →</a>
+                <div class="badge-popular">MOST POPULAR</div>
+                <h3>Enterprise Unlimited</h3>
+                <p style="color: var(--muted); font-size: 14px;">Autonomous 24/7 self-healing AI loop protection &amp; strict zero-trust compliance.</p>
+                <div class="price"><span id="price-ent" style="font-size:inherit;color:inherit;font-weight:inherit;">£3,990</span> <span>/ year</span></div>
+                <div class="plan-divider">Everything in Growth Team, Plus:</div>
+                <ul class="features">
+                    <li><strong>Unlimited Kubernetes Clusters, Nodes &amp; VPCs</strong></li>
+                    <li class="ent-item"><div><strong>Autonomous 24/7 AI Loop &amp; Residency Circuit Breaker</strong> <span class="ent-pill">Enterprise</span><br><span style="font-size:12.5px;color:var(--muted);">Automatically blocks runaway AI retry storms and non-EU AI leaks while you sleep.</span></div></li>
+                    <li class="ent-item"><div><strong>Native Prometheus &amp; Grafana <code>/metrics</code> Exporter</strong> <span class="ent-pill">Enterprise</span><br><span style="font-size:12.5px;color:var(--muted);">Stream live savings, AI loop, and residency gauges into Grafana or Datadog.</span></div></li>
+                    <li class="ent-item"><div><strong>Mutual TLS (mTLS) Client-Certificate Admin Auth</strong> <span class="ent-pill">Enterprise</span><br><span style="font-size:12.5px;color:var(--muted);">Require cryptographic client certificates on port 8889 for InfoSec compliance.</span></div></li>
+                    <li class="ent-item"><div><strong>HashiCorp Vault &amp; AWS Secrets Manager Support</strong> <span class="ent-pill">Enterprise</span><br><span style="font-size:12.5px;color:var(--muted);">Inject credentials via pre-existing Kubernetes Secrets (<code>existingSecret</code>).</span></div></li>
+                </ul>
+                <a id="buy-ent-btn" href="https://buy.stripe.com/aFadR17jJgBoadI5Rybo401" class="btn btn-primary" style="width: 100%;">Buy Enterprise License →</a>
             </div>
         </div>
 
@@ -575,7 +575,7 @@
             isNatWaste: false,
             isPlainHttp: false,
             fixTitle: "Runtime Circuit Breaker & Standard K8s Egress Guard (https://openai.com)",
-            fixCode: "# 1. Python Fix: Hard 15s timeout & max 2 retries (prevents infinite agent loops)\n@retry(stop=stop_after_attempt(2), wait=wait_exponential(min=1, max=4), reraise=True)\ndef call_llm_safely(client, payload):\n    return client.post('https://openai.com', json=payload, timeout=15.0)\n\n# 2. Standard Kubernetes NetworkPolicy (works on EKS, GKE & AKS)\napiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata:\n  name: block-support-agent-openai\nspec:\n  podSelector:\n    matchLabels:\n      app: support-agent\n  policyTypes: [Egress]\n  egress:\n    - to:\n        - ipBlock:\n            cidr: 0.0.0.0/0\n            except:\n              - 104.18.32.47/32"
+            fixCode: "# 1. Python Fix: Hard 15s timeout & max 2 retries (prevents infinite agent loops)\\n@retry(stop=stop_after_attempt(2), wait=wait_exponential(min=1, max=4), reraise=True)\\ndef call_llm_safely(client, payload):\\n    return client.post('https://openai.com', json=payload, timeout=15.0)\\n\\n# 2. Standard Kubernetes NetworkPolicy (works on EKS, GKE & AKS)\\napiVersion: networking.k8s.io/v1\\nkind: NetworkPolicy\\nmetadata:\\n  name: block-support-agent-openai\\nspec:\\n  podSelector:\\n    matchLabels:\\n      app: support-agent\\n  policyTypes: [Egress]\\n  egress:\\n    - to:\\n        - ipBlock:\\n            cidr: 0.0.0.0/0\\n            except:\\n              - 104.18.32.47/32"
         },
         {
             id: 1,
@@ -594,7 +594,7 @@
             isNatWaste: false,
             isPlainHttp: false,
             fixTitle: "Node.js AbortSignal Timeout & LLM SLA Guard (https://anthropic.com)",
-            fixCode: "// 1. Node.js Fix: Hard 15s AbortSignal timeout\nconst res = await fetch('https://anthropic.com', {\n  method: 'POST',\n  signal: AbortSignal.timeout(15000),\n  headers: { 'x-api-key': process.env.ANTHROPIC_API_KEY, 'content-type': 'application/json' },\n  body: JSON.stringify(payload)\n});"
+            fixCode: "// 1. Node.js Fix: Hard 15s AbortSignal timeout\\nconst res = await fetch('https://anthropic.com', {\\n  method: 'POST',\\n  signal: AbortSignal.timeout(15000),\\n  headers: { 'x-api-key': process.env.ANTHROPIC_API_KEY, 'content-type': 'application/json' },\\n  body: JSON.stringify(payload)\\n});"
         },
         {
             id: 2,
