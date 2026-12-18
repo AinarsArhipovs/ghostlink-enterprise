@@ -289,6 +289,7 @@
                 <a href="#how-it-works">Capabilities</a>
                 <a href="#calculator">ROI Calculator</a>
                 <a href="#pricing">Pricing</a>
+                <a href="docs.html">Docs</a>
             </div>
             <div class="curr-switch" role="group" aria-label="Select Currency">
                 <button class="curr-btn active" onclick="setCurrency('GBP', this)">£ GBP</button>
@@ -312,7 +313,7 @@
             <div class="window-bar">
                 <div class="dots">
                     <div class="dot r"></div><div class="dot y"></div><div class="dot g"></div>
-                    <span class="sandbox-badge">INTERACTIVE SANDBOX — TEST v2.4.0 AI &amp; FINOPS CONTROLS</span>
+                    <span class="sandbox-badge">INTERACTIVE SANDBOX — TEST v3.1.1 AI &amp; FINOPS CONTROLS</span>
                 </div>
                 <div style="display:flex;gap:6px;flex-wrap:wrap;">
                     <button id="sov-toggle-btn" class="sb-btn sb-btn-sim" onclick="toggleSovereign()">UK/EU Sovereign AI: OFF</button>
@@ -454,8 +455,8 @@
     </section>
 
     <footer>
-        <p>© 2026 GhostLink. All rights reserved. • <a href="terms.html" style="color:#60a5fa;text-decoration:none;">Terms, EULA &amp; Privacy Policy</a></p>
-    </footer>    
+        <p>© 2026 GhostLink. All rights reserved. • <a href="docs.html" style="color:#60a5fa;text-decoration:none;">Documentation</a> • <a href="terms.html" style="color:#60a5fa;text-decoration:none;">Terms, EULA &amp; Privacy Policy</a></p>
+    </footer>     
 </div>
 <script>
     const CURRENCY_CONFIG = {
@@ -560,7 +561,7 @@
         {
             id: 0,
             endpoint: "https://openai.com",
-            category: "AI / LLM Inference",
+            category: "AI / LLM Inference • gpt-4o (148k tok)",
             caller: "support-agent (Python)",
             calls: 14200,
             latencyMs: 840,
@@ -573,8 +574,8 @@
             isSilentDegradation: false,
             isNatWaste: false,
             isPlainHttp: false,
-            fixTitle: "Sovereign UK/EU AI & Agent Loop Guardrail (openai.com)",
-            fixCode: "# Route 'support-agent' to UK/EU Sovereign AI endpoints (eu-west-2 / europe-west1)\napiVersion: networking.k8s.io/v1\nkind: NetworkPolicy\nmetadata:\n  name: sovereign-ai-guard-support-agent\nspec:\n  podSelector:\n    matchLabels:\n      app: support-agent\n  policyTypes:\n    - Egress"
+            fixTitle: "Surgical AI Loop & Sovereign Residency Fix (openai.com)",
+            fixCode: "# 1. Cilium eBPF Policy: Allow ONLY UK/EU Sovereign AI endpoints\napiVersion: cilium.io/v2\nkind: CiliumNetworkPolicy\nmetadata:\n  name: sovereign-ai-fqdn-guard-support-agent\nspec:\n  endpointSelector:\n    matchLabels:\n      app: support-agent\n  egress:\n    - toFQDNs:\n        - matchName: 'https://openai.com'\n\n# 2. Python Runtime Fix: Hard 15s timeout & max 2 retries\n@retry(stop=stop_after_attempt(2), wait=wait_exponential(min=1, max=4))\ndef call_llm_safely(client, payload):\n    return client.post('https://openai.com', json=payload, timeout=15.0)"
         },
         {
             id: 1,

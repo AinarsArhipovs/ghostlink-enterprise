@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Documentation &amp; Quickstart | GhostLink Enterprise v3.1.1</title>
+    <style>
+        :root {
+            --bg: #090d16;
+            --surface: #111827;
+            --border: #1f2937;
+            --text: #f9fafb;
+            --muted: #9ca3af;
+            --primary: #3b82f6;
+            --accent: #10b981;
+        }
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+            background: var(--bg);
+            color: var(--text);
+            line-height: 1.65;
+        }
+        .container { max-width: 980px; margin: 0 auto; padding: 0 20px; }
+        nav {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 18px 0;
+            border-bottom: 1px solid var(--border);
+            flex-wrap: wrap;
+            gap: 12px;
+        }
+        .logo { font-size: 19px; font-weight: 800; color: var(--text); text-decoration: none; }
+        .nav-links { display: flex; gap: 20px; align-items: center; flex-wrap: wrap; }
+        .nav-links a { color: var(--muted); text-decoration: none; font-size: 14px; font-weight: 500; }
+        .nav-links a:hover, .nav-links a.active { color: var(--text); }
+        .doc-hero { padding: 44px 0 28px; border-bottom: 1px solid var(--border); }
+        .badge {
+            display: inline-block;
+            background: rgba(16, 185, 129, 0.12);
+            color: var(--accent);
+            border: 1px solid rgba(16, 185, 129, 0.3);
+            padding: 4px 12px;
+            border-radius: 999px;
+            font-size: 12px;
+            font-weight: 700;
+            margin-bottom: 12px;
+        }
+        h1 { font-size: clamp(26px, 5vw, 38px); font-weight: 800; letter-spacing: -0.8px; margin-bottom: 10px; }
+        h2 { font-size: 22px; font-weight: 700; color: #f9fafb; margin: 40px 0 14px; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
+        h3 { font-size: 17px; font-weight: 700; color: #60a5fa; margin: 24px 0 8px; }
+        p { color: #d1d5db; font-size: 15px; margin-bottom: 14px; }
+        ul { margin: 0 0 18px 20px; color: #d1d5db; font-size: 15px; }
+        li { margin-bottom: 8px; }
+        code {
+            background: #1e293b;
+            color: #93c5fd;
+            padding: 2px 6px;
+            border-radius: 4px;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+            font-size: 13px;
+        }
+        pre {
+            background: #05080f;
+            border: 1px solid #263042;
+            border-radius: 10px;
+            padding: 18px;
+            overflow-x: auto;
+            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+            font-size: 13px;
+            color: #7dd3fc;
+            line-height: 1.55;
+            margin: 14px 0 22px;
+        }
+        .card {
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 12px;
+            padding: 20px;
+            margin: 16px 0;
+        }
+        .table-wrap { overflow-x: auto; margin: 16px 0 24px; border: 1px solid var(--border); border-radius: 10px; }
+        table { width: 100%; min-width: 620px; border-collapse: collapse; background: var(--surface); font-size: 13.5px; }
+        th, td { padding: 12px 14px; text-align: left; border-bottom: 1px solid var(--border); }
+        th { background: #0d1320; color: var(--muted); font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.5px; }
+        tr:last-child td { border-bottom: none; }
+        footer { border-top: 1px solid var(--border); padding: 32px 0; margin-top: 56px; text-align: center; color: var(--muted); font-size: 13.5px; }
+    </style>
+</head>
+<body>
+<div class="container">
+    <nav>
+        <a href="index.html" class="logo">👻 GhostLink <span style="color:var(--primary);font-size:11px;font-weight:700;">ENTERPRISE</span></a>
+        <div class="nav-links">
+            <a href="index.html">Home &amp; Sandbox</a>
+            <a href="docs.html" class="active">Documentation</a>
+            <a href="index.html#pricing">Pricing</a>
+            <a href="terms.html">Terms &amp; Privacy</a>
+        </div>
+    </nav>
+
+    <div class="doc-hero">
+        <div class="badge">RELEASE v3.1.1 • PRODUCTION DOCUMENTATION</div>
+        <h1>GhostLink Technical Documentation &amp; Quickstart</h1>
+        <p style="color:var(--muted);max-width:740px;">Self-hosted Kubernetes &amp; Docker AI Governance and Cloud FinOps Sidecar. Inspects outbound traffic at the Linux kernel layer with zero SDK changes, real LLM token metering, and zero-PII storage.</p>
+    </div>
+
+    <h2>1. Architecture &amp; Inspection Modes</h2>
+    <p>GhostLink runs as a hardened Python 3.12 non-root container (<code>UID 10001</code>) with four dedicated listeners:</p>
+    <div id="ports-table-mount" class="table-wrap"></div>
+
+    <h3>Zero-Cert TLS SNI vs. Optional Layer-7 HTTPS MITM</h3>
+    <ul>
+        <li><strong>Default Mode (Zero-Cert TLS SNI Passthrough):</strong> Extracts the destination domain from the TLS <code>ClientHello</code> SNI extension on port <code>8891</code> (or HTTP <code>CONNECT</code> on port <code>8888</code>) without requiring custom CA certificates in application pods.</li>
+        <li><strong>Optional Layer-7 HTTPS MITM Mode (<code>GHOSTLINK_MITM_CA_CERT</code>):</strong> When you mount your own internal sub-CA certificate and key, GhostLink dynamically mints RFC 5280 leaf certificates in RAM, verifies upstream TLS certificates, supports persistent HTTP/1.1 Keep-Alive &amp; chunked streams, decompresses <code>gzip</code>/<code>deflate</code> bodies (capped at 256 KB), and meters exact <code>prompt_tokens</code> and <code>completion_tokens</code>—even on <code>stream: true</code> (SSE) responses.</li>
+    </ul>
+
+    <h2>2. Quickstart Installation</h2>
+    <h3>Option A: Kubernetes Helm Deployment (Recommended)</h3>
+    <pre>helm install ghostlink oci://ghcr.io/ainarsarhipovs/charts/ghostlink \
+  --namespace ghostlink-system \
+  --create-namespace \
+  --set license.key="GL-YOUR-LICENSE-KEY-HERE" \
+  --set security.adminPassword="StrongAdminPassword2026!" \
+  --set security.dbEncryptionKey="YourSecretPassphrase2026"</pre>
+
+    <h3>Option B: Single-Container Docker Deployment</h3>
+    <pre>docker run -d \
+  --name ghostlink-enterprise \
+  -p 8888:8888 \
+  -p 8889:8889 \
+  -e GHOSTLINK_LICENSE_KEY="GL-YOUR-LICENSE-KEY-HERE" \
+  -e GHOSTLINK_ADMIN_PASSWORD="StrongAdminPassword2026!" \
+  -e GHOSTLINK_DB_ENCRYPTION_KEY="YourSecretPassphrase2026" \
+  ghcr.io/ainarsarhipovs/ghostlink-enterprise:3.1.1</pre>
+  <h2>3. Environment Variables</h2>
+  <div id="env-table-mount" class="table-wrap"></div>
+
+  <h2>4. Safe 48-Hour Production Rollout Guide</h2>
+  <div class="card">
+      <p style="margin-bottom:10px;"><strong>Recommended Best Practice:</strong> Always validate GhostLink in staging before enforcing automated circuit breakers in production:</p>
+      <ul style="margin-bottom:0;">
+          <li><strong>Step 1 — Observe-Only Mode (First 48 Hours):</strong> Deploy in staging with <code>GHOSTLINK_AUTO_QUARANTINE=false</code> to inspect baseline AI token spend, latency, and AWS NAT egress without blocking traffic.</li>
+          <li><strong>Step 2 — Approve Authorized AI Vendors:</strong> Click <strong>Approve AI</strong> in the Executive Dashboard for authorized LLM endpoints so only unapproved Shadow AI calls trigger warnings.</li>
+          <li><strong>Step 3 — Configure Monthly Spend Caps &amp; Sovereign AI Mode:</strong> Set hard monthly spend limits (<code>£ / $ / €</code>) and optionally toggle <strong>UK/EU Sovereign AI: ON</strong> after verifying your SDKs target UK/EU regions (<code>eu-west-2</code>, <code>europe-west1</code>, <code>uksouth</code>).</li>
+          <li><strong>Step 4 — Enable Autonomous Protection:</strong> Set <code>GHOSTLINK_AUTO_QUARANTINE=true</code> (Enterprise tier) to automatically halt runaway AI agent retry storms and budget overruns. Clicking <strong>Release</strong> on any endpoint immediately lifts the block and resets its loop detection window.</li>
+      </ul>
+  </div>
+
+  <h2>5. Live End-to-End Verification (<code>selftest.py</code>)</h2>
+  <p>Every release includes <code>selftest.py</code>, which spins up a local HTTPS upstream server, mounts an ephemeral sub-CA, fires real Layer-7 MITM traffic, and verifies real-time <code>HTTP 451</code> circuit breaking:</p>
+  <pre>git clone https://github.com
+cd ghostlink-enterprise
+python3 selftest.py</pre>
+
+  <h2>6. Zero-PII &amp; Enterprise Security Controls</h2>
+  <ul>
+      <li><strong>Zero-PII Architecture:</strong> Prompts, completions, and API keys are never logged or stored on disk. Only 12-character <code>SHA-256</code> payload hashes, token counts, byte volumes, and latency metrics are kept—encrypted at rest with <code>AES-256-GCM</code> (<code>PBKDF2-HMAC-SHA256</code>, 200k iterations).</li>
+      <li><strong>SSRF, DNS Rebinding &amp; Anti-Smuggling Hardening:</strong> Validates hostnames against strict RFC rules, pins DNS resolution to non-private IP space, blocks <code>HTTP 301/302</code> redirect SSRF, rejects <code>CL.TE</code> / duplicate <code>Content-Length</code> HTTP request smuggling, and caps chunked/gzip decompression streams.</li>
+      <li><strong>Supply Chain Integrity:</strong> Container images are built as non-root <code>UID 10001</code>, scanned via <strong>Trivy</strong> (blocking Critical/High CVEs), and cryptographically signed with <strong>Sigstore Cosign</strong> + CycloneDX SBOM attestation.</li>
+  </ul>
+
+  <footer>
+      <p>© 2026 GhostLink. All rights reserved. • <a href="index.html" style="color:#60a5fa;text-decoration:none;">Home</a> • <a href="terms.html" style="color:#60a5fa;text-decoration:none;">Terms, EULA &amp; Privacy Policy</a></p>
+  </footer>
+</div>
+
+<script>
+  function buildTable(mountId, headers, rows) {
+      const tbl = document.createElement("table");
+      const thead = document.createElement("thead");
+      const htr = document.createElement("tr");
+      headers.forEach(h => {
+          const th = document.createElement("th");
+          th.textContent = h;
+          htr.appendChild(th);
+      });
+      thead.appendChild(htr);
+      tbl.appendChild(thead);
+
+      const tbody = document.createElement("tbody");
+      rows.forEach(r => {
+          const tr = document.createElement("tr");
+          r.forEach((cell, idx) => {
+              const td = document.createElement("td");
+              if (idx === 0) {
+                  const c = document.createElement("code");
+                  c.textContent = cell;
+                  td.appendChild(c);
+              } else {
+                  td.textContent = cell;
+              }
+              tr.appendChild(td);
+          });
+          tbody.appendChild(tr);
+      });
+      tbl.appendChild(tbody);
+      document.getElementById(mountId).appendChild(tbl);
+  }
+
+  buildTable(
+      "ports-table-mount",
+      ["Port", "Protocol", "Bind Address", "Purpose"],
+      [
+          ["8888", "HTTP / HTTPS CONNECT", "0.0.0.0", "Standard forward proxy for apps configured via HTTP_PROXY / HTTPS_PROXY."],
+          ["8889", "HTTP / HTTPS (mTLS)", "0.0.0.0", "Executive FinOps & AI Governance Dashboard, /metrics, /fix, CSV/JSON exports & /healthz."],
+          ["8890", "Transparent HTTP", "127.0.0.1", "Kernel-level sidecar listener for iptables-redirected cleartext port 80 traffic."],
+          ["8891", "Transparent TLS (SNI / MITM)", "127.0.0.1", "Kernel-level sidecar listener extracting TLS SNI or performing optional Layer-7 MITM."]
+      ]
+  );
+
+  buildTable(
+      "env-table-mount",
+      ["Variable", "Required", "Default", "Description"],
+      [
+          ["GHOSTLINK_LICENSE_KEY", "Yes", "—", "Offline ECDSA P-256 signed license key (GL-...)."],
+          ["GHOSTLINK_ADMIN_PASSWORD", "Recommended", "Auto-generated", "Admin password for port 8889 Web UI."],
+          ["GHOSTLINK_DB_ENCRYPTION_KEY", "Recommended", "Ephemeral key", "Passphrase deriving the AES-256-GCM at-rest encryption key."],
+          ["GHOSTLINK_MITM_CA_CERT", "Optional", "—", "Path to customer sub-CA certificate to enable Layer-7 HTTPS token & loop inspection."],
+          ["GHOSTLINK_MITM_CA_KEY", "Optional", "—", "Path to customer sub-CA private key (loaded in RAM; leaf certs cached with 24h TTL)."],
+          ["GHOSTLINK_AUTO_QUARANTINE", "Optional", "true", "Enables autonomous circuit breakers on Enterprise licenses (true / false)."],
+          ["GHOSTLINK_SLACK_WEBHOOK", "Optional", "—", "Slack Incoming Webhook URL for real-time alerts and Monday 09:00 UTC digests."],
+          ["GHOSTLINK_MTLS_CA_CERT", "Optional (Ent)", "—", "CA certificate path to enforce Mutual TLS client-certificate auth on port 8889."]
+      ]
+  );
+</script>
+</body>
+</html>
