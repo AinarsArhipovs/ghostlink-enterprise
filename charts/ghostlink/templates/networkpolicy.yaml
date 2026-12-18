@@ -11,7 +11,9 @@ spec:
     - Ingress
     - Egress
   ingress:
-    - ports:
+    - from:
+        - namespaceSelector: {}
+      ports:
         - protocol: TCP
           port: {{ .Values.service.proxyPort }}
         - protocol: TCP
