@@ -189,7 +189,7 @@
 
         .fix-drawer { display: none; margin-top: 14px; background: #090d16; border: 1px solid #38bdf8; border-radius: 8px; padding: 16px; }
         .fix-drawer.open { display: block; animation: fadeIn 0.2s ease; }
-        .fix-drawer pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; color: #7dd3fc; overflow-x: auto; line-height: 1.5; margin-top: 8px; }
+        .fix-drawer pre { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; color: #7dd3fc; white-space: pre; overflow-x: auto; line-height: 1.55; margin-top: 8px; }
         @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
 
         .sandbox-footer {
@@ -358,21 +358,21 @@
 
     <section id="how-it-works" class="section">
         <div class="section-header">
-            <h2>Built for Uncommon AI Agent &amp; Cloud Infrastructure Bugs</h2>
-            <p>Standard APM tools cost <span class="dyn-money" data-gbp="50000">£50,000</span>/year and miss network-level AI agent failure modes. GhostLink protects your cluster at the Linux kernel layer.</p>
+            <h2>Network-Layer Control for AI &amp; Cloud Traffic</h2>
+            <p>Drop GhostLink into Kubernetes or Docker to meter real LLM spend, stop runaway agent loops, and cut cloud egress waste—without changing application code.</p>
         </div>
         <div class="grid-3">
             <div class="card">
-                <h3>1. AI Agent Retry &amp; Context-Bloat Breaker</h3>
-                <p>Detects autonomous LangChain/AutoGen agents stuck in infinite retry storms or monotonic context-window bloat within 60 seconds—tripping the circuit breaker before API credits burn overnight.</p>
+                <h3>1. Real LLM Token &amp; Loop Control</h3>
+                <p>Meters exact <code>prompt_tokens</code> and <code>completion_tokens</code> across OpenAI, Anthropic, Gemini, and DeepSeek—even on <code>gzip</code> and streaming responses—and halts retry storms with <code>HTTP 451</code>.</p>
             </div>
             <div class="card">
-                <h3>2. Silent LLM Degradation &amp; Refusal Radar</h3>
-                <p>Catches AI endpoints that still return <code>200 OK</code> while silently degrading into empty refusal stubs (<code>&lt;120B</code>) or <code>&gt;4,500ms</code> reasoning stalls that hang worker threads.</p>
+                <h3>2. Zero-Cert SNI &amp; Kernel Sidecar</h3>
+                <p>Inspects outbound TLS SNI hostnames and kernel <code>iptables</code> traffic out of the box—catching Go, Rust, Python, and Node.js calls without requiring SDK changes.</p>
             </div>
             <div class="card">
-                <h3>3. UK/EU Sovereign AI Data Residency Guard</h3>
-                <p>Toggle <strong>UK/EU Sovereign AI Mode</strong> to detect and block developers accidentally routing sensitive prompts to US AI endpoints instead of UK/EU sovereign regions.</p>
+                <h3>3. UK/EU Residency &amp; Spend Caps</h3>
+                <p>Enforces UK/EU sovereign AI regions (<code>eu-west-2</code>, <code>europe-west1</code>, <code>uksouth</code>), hard monthly spend limits (<code>£ / $ / €</code>), and copy-paste Terraform &amp; Kubernetes fixes.</p>
             </div>
         </div>
     </section>
@@ -411,7 +411,7 @@
     <section id="pricing" class="section">
         <div class="section-header">
             <h2>Simple, Transparent Annual Licensing</h2>
-            <p>Instant automated key delivery upon checkout. Both tiers include our full zero-PII security core and uncommon AI agent guardrails.</p>
+            <p>Instant automated key delivery upon checkout. Both tiers include our full zero-PII security core and AI agent guardrails.</p>
         </div>
         <div class="pricing-grid">
             <div class="price-card">
@@ -447,7 +447,7 @@
                 <a id="buy-ent-btn" href="https://buy.stripe.com/aFadR17jJgBoadI5Rybo401" class="btn btn-primary" style="width:100%;text-align:center;">Get Enterprise License →</a>
             </div>
         </div>
-        
+
         <div class="compare-wrapper">
             <div class="compare-header">Full Feature &amp; AI Governance Comparison</div>
             <div id="compare-table-mount" class="table-scroll"></div>
@@ -724,7 +724,7 @@
         const item = sandboxData.find(x => x.id === id);
         if (!item) return;
         document.getElementById("fix-title").textContent = item.fixTitle;
-        document.getElementById("fix-code").textContent = item.fixCode;
+        document.getElementById("fix-code").textContent = item.fixCode.replace(/\\n/g, "\n");
         document.getElementById("fix-drawer").classList.add("open");
     }
 
