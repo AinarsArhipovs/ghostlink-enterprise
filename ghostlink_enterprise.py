@@ -415,16 +415,28 @@ def generate_remediation_snippet(endpoint: str, caller: str, category: str, diag
     raw_host = parsed.hostname or endpoint
     host = raw_host if _SAFE_HOST_RE.match(raw_host) else "invalid-host.local"
     real_path = parsed.path if parsed.path else "/"
-    full_url = f"https://{host}{real_path}" if endpoint.startswith("https://") else f"http://{host}{real_path}"
+    port_suffix = f":{parsed.port}" if parsed.port and parsed.port not in (80, 443) else ""
+    full_url = f"https://{host}{port_suffix}{real_path}" if endpoint.startswith("https://") else f"http://{host}{port_suffix}{real_path}"
     clean_workload = re.sub(r"[^a-zA-Z0-9-]", "-", caller.split(" ").pop(0)).strip("-")[:24] or "target-pod"
     is_node = "(Node.js)" in caller
+
+    # Pull live telemetry for this exact endpoint from traffic_log
+    stats_row = db_execute(
+        """SELECT COUNT(*), AVG(latency_ms), SUM(prompt_tokens + completion_tokens), MAX(model_name)
+           FROM traffic_log WHERE endpoint = ?""",
+        (endpoint,),
+        fetch="one",
+    ) or (0, 0, 0, "")
+    call_cnt = int(stats_row[0] or 0)
+    avg_lat = int(stats_row[1] or 0)
+    tot_tok = int(stats_row[2] or 0)
+    det_model = str(stats_row[3] or "gpt-4o").strip() or "gpt-4o"
 
     all_cidrs = list()
     if host != "invalid-host.local" and resolve_and_validate_target(host):
         try:
             for info in socket.getaddrinfo(host, None, socket.AF_INET):
-                sockaddr = info[4]
-                ip_val = next(iter(sockaddr), "")
+                ip_val = next(iter(info[4]), "")
                 if ip_val:
                     cidr_str = f"{ip_val}/32"
                     if cidr_str not in all_cidrs:
@@ -435,42 +447,50 @@ def generate_remediation_snippet(endpoint: str, caller: str, category: str, diag
         all_cidrs = ["0.0.0.0/0"]
 
     except_yaml = "\n".join(f"              - {c}" for c in all_cidrs[:16])
-    cidr_summary = ", ".join(all_cidrs[:3])
+    cidr_summary = ", ".join(all_cidrs[:4])
+
+    telemetry_header = (
+        f"# === GHOSTLINK DIAGNOSTIC TELEMETRY ===\n"
+        f"# Endpoint : {full_url} ({cidr_summary})\n"
+        f"# Workload : {caller}\n"
+        f"# Observed : {call_cnt} calls | {avg_lat}ms avg latency | {tot_tok:,} tokens ({det_model})\n"
+        f"# Finding  : {diagnosis}\n"
+    )
 
     if "amazonaws.com" in host.lower():
         svc_hint = "s3" if "s3" in host.lower() else ("dynamodb" if "dynamodb" in host.lower() else "execute-api")
         ep_type = "Gateway" if svc_hint in ("s3", "dynamodb") else "Interface"
-        title = f"AWS VPC Endpoint Fix: Stop NAT Gateway Fees ({host})"
+        title = f"AWS NAT Bypass Remediation: Private VPC Endpoint ({host})"
         code = (
-            f"# Option A: Instant AWS CLI Command (replace <vpc-id> and <rtb-id>)\n"
+            f"{telemetry_header}\n"
+            f"# 1. Zero-Placeholder AWS CLI Script (auto-detects default VPC & private route tables):\n"
+            f"REGION=$(aws configure get region)\n"
+            f"VPC_ID=$(aws ec2 describe-vpcs --filters Name=isDefault,Values=true --query 'Vpcs[0].VpcId' --output text)\n"
+            f"RTB_IDS=$(aws ec2 describe-route-tables --filters Name=vpc-id,Values=$VPC_ID --query 'RouteTables[].RouteTableId' --output text)\n"
             f"aws ec2 create-vpc-endpoint \\\n"
-            f"  --vpc-id <vpc-id> \\\n"
+            f"  --vpc-id \"$VPC_ID\" \\\n"
             f"  --vpc-endpoint-type {ep_type} \\\n"
-            f"  --service-name com.amazonaws.$(aws configure get region).{svc_hint} \\\n"
-            f"  --route-table-ids <rtb-id>\n\n"
-            f"# Option B: Self-Contained Terraform Resource (uses default VPC lookup)\n"
-            f'data "aws_vpc" "default" {{\n'
-            f"  default = true\n"
-            f"}}\n\n"
+            f"  --service-name \"com.amazonaws.$REGION.{svc_hint}\" \\\n"
+            f"  --route-table-ids $RTB_IDS\n\n"
+            f"# 2. Terraform Resource:\n"
             f'resource "aws_vpc_endpoint" "ghostlink_{svc_hint}_fix" {{\n'
-            f"  vpc_id            = data.aws_vpc.default.id\n"
+            f"  vpc_id            = var.vpc_id\n"
             f'  service_name      = "com.amazonaws.${{var.aws_region}}.{svc_hint}"\n'
             f'  vpc_endpoint_type = "{ep_type}"\n'
-            f"  tags = {{\n"
-            f'    ManagedBy = "GhostLink-FinOps"\n'
-            f'    Workload  = "{clean_workload}"\n'
-            f"  }}\n"
+            f"  route_table_ids   = var.private_route_table_ids\n"
             f"}}"
         )
         return title, code
 
     if "AGENT OVERHEAD" in diagnosis:
         if "Pkg Workaround" in diagnosis:
-            title = f"Optimization Fix: Pre-Bake Missing Dependencies ({clean_workload})"
+            title = f"Agent Overhead Fix: Eliminate Runtime Package Installs ({clean_workload})"
             code = (
-                f"# GhostLink detected '{clean_workload}' repeatedly installing packages at runtime\n"
-                f"# during successful LLM agent runs ({diagnosis}).\n"
-                f"# Pre-bake dependencies into your container image to eliminate redundant LLM turns:\n\n"
+                f"{telemetry_header}\n"
+                f"# 1. Immediate Runtime Protection (Zero-Code via GhostLink):\n"
+                f"#    Enable deterministic caching & JSON pruning so repeated tool lookups cost 0 tokens:\n"
+                f"#    GHOSTLINK_LOOP_MODE=steer GHOSTLINK_PRUNE_JSON=true\n\n"
+                f"# 2. Container Image Fix (Pre-bake dependencies so agents stop running pip/npm at runtime):\n"
                 f"FROM public.ecr.aws/docker/library/python:3.12-slim\n"
                 f"WORKDIR /app\n"
                 f"COPY requirements.txt .\n"
@@ -480,17 +500,20 @@ def generate_remediation_snippet(endpoint: str, caller: str, category: str, diag
             )
             return title, code
 
-        title = f"Optimization Fix: Cap Multi-Turn Reasoning & Enable Parallel Tool Calls ({host})"
+        title = f"Agent Overhead Fix: Collapse Multi-Turn Reasoning Loops ({host})"
         code = (
-            f"# GhostLink detected '{clean_workload}' taking excessive LLM round-trips ({diagnosis}).\n"
-            f"# Enforce a strict max_iterations=4 budget and collapse sequential tool turns:\n\n"
+            f"{telemetry_header}\n"
+            f"# 1. Zero-Code GhostLink Optimization (Active Immediately):\n"
+            f"#    GhostLink automatically caches temperature<=0.2 calls (2ms, 0 tokens) and compacts >16KB JSON tool outputs.\n\n"
+            f"# 2. SDK Guardrail for {det_model} on {full_url} (Enforce parallel tool calls & strict output cap):\n"
             f"response = client.post(\n"
             f"    '{full_url}',\n"
             f"    json={{\n"
-            f"        'model': 'gpt-4o',\n"
-            f"        'max_tokens': 1024,\n"
-            f"        'messages': messages,\n"
-            f"        'parallel_tool_calls': True\n"
+            f"        'model': '{det_model}',\n"
+            f"        'temperature': 0.0,          # Enables GhostLink 2ms deterministic response cache\n"
+            f"        'max_tokens': 1024,          # Caps runaway completion bloat\n"
+            f"        'parallel_tool_calls': True, # Collapses multi-turn sequential tool calls into 1 turn\n"
+            f"        'messages': messages\n"
             f"    }},\n"
             f"    timeout=15.0\n"
             f")"
@@ -498,27 +521,28 @@ def generate_remediation_snippet(endpoint: str, caller: str, category: str, diag
         return title, code
 
     if "AI / LLM" in category:
-        title = f"Runtime Circuit Breaker & Standard K8s Egress Guard ({host})"
+        title = f"AI Loop & Egress Guardrail ({host})"
         runtime_snippet = (
-            f"// 1. Node.js Fix for {full_url}: Hard 15s timeout (prevents infinite agent hangs)\n"
+            f"// 1. Node.js Runtime Guardrail for {full_url} ({det_model}):\n"
             f"const res = await fetch('{full_url}', {{\n"
             f"  method: 'POST',\n"
             f"  signal: AbortSignal.timeout(15000),\n"
             f"  headers: {{ 'Authorization': `Bearer ${{process.env.AI_API_KEY}}`, 'Content-Type': 'application/json' }},\n"
-            f"  body: JSON.stringify(payload)\n"
+            f"  body: JSON.stringify({{ ...payload, model: '{det_model}', temperature: 0.0 }})\n"
             f"}});"
             if is_node
             else
-            f"# 1. Python Fix for {full_url}: Hard 15s timeout & max 2 retries (pip install tenacity)\n"
+            f"# 1. Python Runtime Guardrail for {full_url} ({det_model}):\n"
             f"from tenacity import retry, stop_after_attempt, wait_exponential\n\n"
             f"@retry(stop=stop_after_attempt(2), wait=wait_exponential(multiplier=1, min=1, max=4), reraise=True)\n"
             f"def call_llm_safely(client, payload):\n"
+            f"    payload.setdefault('temperature', 0.0) # Enables GhostLink deterministic cache\n"
             f"    return client.post('{full_url}', json=payload, timeout=15.0)"
         )
         code = (
+            f"{telemetry_header}\n"
             f"{runtime_snippet}\n\n"
-            f"# 2. Standard Kubernetes NetworkPolicy (works on EKS, GKE, AKS, Calico & Cilium)\n"
-            f"# Blocks {host} ({cidr_summary}) while keeping all other pod egress open:\n"
+            f"# 2. Kubernetes NetworkPolicy (Hard egress block for {host} -> {cidr_summary}):\n"
             f"apiVersion: networking.k8s.io/v1\n"
             f"kind: NetworkPolicy\n"
             f"metadata:\n"
@@ -538,9 +562,10 @@ def generate_remediation_snippet(endpoint: str, caller: str, category: str, diag
         )
         return title, code
 
-    title = f"Standard Kubernetes NetworkPolicy: Block {host} ({cidr_summary})"
+    title = f"Egress Isolation Policy: Block {host} ({cidr_summary})"
     code = (
-        f"# Valid on 100% of Kubernetes clusters (EKS, GKE, AKS) — blocks ONLY {host} ({cidr_summary}):\n"
+        f"{telemetry_header}\n"
+        f"# Standard Kubernetes NetworkPolicy (works on EKS, GKE, AKS, Calico & Cilium):\n"
         f"apiVersion: networking.k8s.io/v1\n"
         f"kind: NetworkPolicy\n"
         f"metadata:\n"
