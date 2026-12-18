@@ -1584,6 +1584,7 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
             "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'self'; frame-ancestors 'none';",
         )
 
+
     def _check_dashboard_auth(self) -> bool:
         client_ip = self.client_address[0]
         if is_ip_locked_out(client_ip):
@@ -2005,12 +2006,6 @@ _HTTP_SEMAPHORE = threading.BoundedSemaphore(512)
 class HardenedHTTPServer(ThreadingHTTPServer):
     daemon_threads = True
     request_queue_size = 256
-    
-    def handle_error(self, request, client_address):
-        exc = sys.exc_info()[1]
-        if isinstance(exc, (ssl.SSLError, ConnectionResetError, BrokenPipeError)):
-            return
-        super().handle_error(request, client_address)
 
     def process_request(self, request, client_address):
         if not _HTTP_SEMAPHORE.acquire(blocking=False):
@@ -2023,6 +2018,12 @@ class HardenedHTTPServer(ThreadingHTTPServer):
             super().process_request_thread(request, client_address)
         finally:
             _HTTP_SEMAPHORE.release()
+
+    def handle_error(self, request, client_address):
+        exc = sys.exc_info()[1]
+        if isinstance(exc, (ssl.SSLError, ConnectionResetError, BrokenPipeError)):
+            return
+        super().handle_error(request, client_address)
 
 def background_watcher():
     last_purge = 0.0
@@ -2089,17 +2090,16 @@ def _create_ephemeral_ui_tls_context() -> ssl.SSLContext:
 def run_server(port, handler, bind_addr: str = "0.0.0.0", use_tls: bool = False, require_mtls: bool = False):
     httpd = HardenedHTTPServer((bind_addr, port), handler)
     if use_tls:
-        if TLS_ENABLED:
             ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
             ctx.minimum_version = ssl.TLSVersion.TLSv1_2
             ctx.load_cert_chain(certfile=TLS_CERT_FILE, keyfile=TLS_KEY_FILE)
             if require_mtls:
                 ctx.verify_mode = ssl.CERT_REQUIRED
                 ctx.load_verify_locations(cafile=MTLS_CA_FILE)
-        else:
-            ctx = _create_ephemeral_ui_tls_context()
-        httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True)
-    httpd.serve_forever()
+            else:
+                ctx = _create_ephemeral_ui_tls_context()
+            httpd.socket = ctx.wrap_socket(httpd.socket, server_side=True)
+            httpd.serve_forever()
 
 def main():
     init_db()

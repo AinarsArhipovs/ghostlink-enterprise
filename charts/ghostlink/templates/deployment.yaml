@@ -19,6 +19,26 @@ spec:
         fsGroup: 1000
         seccompProfile:
           type: RuntimeDefault
+        {{- if .Values.sidecar.enabled }}
+        initContainers:
+          - name: ghostlink-iptables-init
+            image: public.ecr.aws/docker/library/alpine:3.20
+            command:
+              - /bin/sh
+              - -c
+              - |
+              apk add --no-cache iptables &&
+              iptables -t nat -A OUTPUT -p tcp -m owner ! --uid-owner 1000 --dport 80 -j REDIRECT --to-ports {{ .Values.sidecar.transparentHttpPort }} &&
+              iptables -t nat -A OUTPUT -p tcp -m owner ! --uid-owner 1000 --dport 443 -j REDIRECT --to-ports {{ .Values.sidecar.transparentTlsPort }}
+          securityContext:
+            runAsNonRoot: false
+            runAsUser: 0
+            capabilities:
+              drop:
+                - ALL
+              add:
+                - NET_ADMIN
+        {{- end }}
       containers:
         - name: ghostlink
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
