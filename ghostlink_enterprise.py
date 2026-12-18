@@ -262,6 +262,20 @@ def init_db():
                 endpoint TEXT PRIMARY KEY, released_at REAL
             )
         """)
+        c.execute("""
+            CREATE TABLE IF NOT EXISTS overhead_patterns (
+                pattern_key TEXT PRIMARY KEY,
+                endpoint TEXT,
+                caller TEXT,
+                pattern_type TEXT,
+                detail TEXT,
+                occurrence_count INTEGER,
+                total_tokens INTEGER,
+                recoverable_gbp REAL,
+                last_session_ts REAL,
+                last_seen REAL
+            )
+        """)
         for col_def in (
             "model_name TEXT DEFAULT ''",
             "prompt_tokens INTEGER DEFAULT 0",
@@ -701,6 +715,7 @@ def get_approved_ai_set() -> set:
 def purge_old_logs():
     cutoff = time.time() - (RETENTION_DAYS * 86400)
     db_execute("DELETE FROM traffic_log WHERE timestamp < ?", (cutoff,), flush_now=False)
+    db_execute("DELETE FROM overhead_patterns WHERE last_seen < ?", (cutoff,))
     db_execute(
         "DELETE FROM traffic_log WHERE id NOT IN (SELECT id FROM traffic_log ORDER BY id DESC LIMIT 100000)",
         flush_now=True,
@@ -919,11 +934,11 @@ _PACKAGE_WORKAROUND_DOMAINS = (
 )
 
 def detect_agent_overhead_trajectories() -> dict:
-    """Groups recent HTTP 200 traffic into per-caller execution sessions (15s idle gap) to detect recurring workarounds."""
+    """Reconstructs per-caller sessions and accumulates recurring inefficiencies across thousands of runs in SQLite."""
     cutoff = time.time() - 3600.0
     rows = db_execute(
         """SELECT caller, endpoint, status_code, prompt_tokens, completion_tokens, exact_cost_gbp, timestamp
-           FROM traffic_log WHERE timestamp >= ? ORDER BY caller ASC, timestamp ASC""",
+           FROM traffic_log WHERE method != 'CACHE_HIT' AND timestamp >= ? ORDER BY caller ASC, timestamp ASC""",
         (cutoff,),
         fetch="all",
     ) or []
@@ -956,33 +971,83 @@ def detect_agent_overhead_trajectories() -> dict:
             if pkg in ep_low:
                 sess["pkg_domains"].add(pkg)
 
-    findings = dict()
+    now = time.time()
     for caller, sessions in sessions_by_caller.items():
-        pkg_workaround_sessions = [s for s in sessions if s["ai_calls"] >= 2 and s["pkg_domains"]]
-        overhead_sessions = [s for s in sessions if s["ai_calls"] >= 6 and (s["tokens"] >= 12000 or s["ai_calls"] >= 8)]
+        pkg_sessions = [s for s in sessions if s["ai_calls"] >= 2 and s["pkg_domains"]]
+        bloat_sessions = [s for s in sessions if s["ai_calls"] >= 6 and (s["tokens"] >= 12000 or s["ai_calls"] >= 8)]
 
-        if len(pkg_workaround_sessions) >= 2:
-            target_ep = pkg_workaround_sessions[-1]["ai_endpoints"][-1]
-            pkgs = ", ".join(sorted(pkg_workaround_sessions[-1]["pkg_domains"]))
-            avg_extra_gbp = sum(s["cost_gbp"] * 0.65 for s in pkg_workaround_sessions) / len(pkg_workaround_sessions)
-            annual_recoverable = max(avg_extra_gbp * len(pkg_workaround_sessions) * 24 * 365, 1850.0)
-            findings[target_ep] = {
-                "type": "WORKAROUND",
-                "label": f"AGENT OVERHEAD (Runtime Pkg Workaround: {pkgs})",
-                "recoverable_gbp": round(annual_recoverable, 2),
-                "detail": pkgs,
-            }
-        elif len(overhead_sessions) >= 1:
-            target_ep = overhead_sessions[-1]["ai_endpoints"][-1]
-            avg_turns = int(round(sum(s["ai_calls"] for s in overhead_sessions) / len(overhead_sessions)))
-            avg_extra_gbp = sum(s["cost_gbp"] * 0.50 for s in overhead_sessions) / len(overhead_sessions)
-            annual_recoverable = max(avg_extra_gbp * len(overhead_sessions) * 24 * 365, 2400.0)
-            findings[target_ep] = {
-                "type": "OVERHEAD",
-                "label": f"AGENT OVERHEAD ({avg_turns}-Turn Reasoning Loop)",
-                "recoverable_gbp": round(annual_recoverable, 2),
-                "detail": f"{avg_turns} turns/session",
-            }
+        if len(pkg_sessions) >= 2:
+            latest = pkg_sessions[-1]
+            target_ep = latest["ai_endpoints"][-1]
+            pkgs = ", ".join(sorted(latest["pkg_domains"]))
+            p_key = f"{caller}|WORKAROUND|{target_ep}"
+            existing = db_execute(
+                "SELECT occurrence_count, total_tokens, recoverable_gbp, last_session_ts FROM overhead_patterns WHERE pattern_key = ?",
+                (p_key,),
+                fetch="one",
+            )
+            prev_ts = float(existing[3]) if existing else 0.0
+            new_sessions = [s for s in pkg_sessions if s["first_ts"] > prev_ts]
+            if new_sessions:
+                add_cnt = len(new_sessions)
+                add_tok = sum(s["tokens"] for s in new_sessions)
+                add_gbp = sum(max(s["cost_gbp"] * 0.65, 0.25) for s in new_sessions)
+                tot_cnt = (int(existing[0]) if existing else 0) + add_cnt
+                tot_tok = (int(existing[1]) if existing else 0) + add_tok
+                tot_gbp = (float(existing[2]) if existing else 0.0) + add_gbp
+                db_execute(
+                    """INSERT OR REPLACE INTO overhead_patterns
+                       (pattern_key, endpoint, caller, pattern_type, detail, occurrence_count, total_tokens, recoverable_gbp, last_session_ts, last_seen)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (p_key, target_ep, caller, "WORKAROUND", pkgs, tot_cnt, tot_tok, round(tot_gbp, 2), new_sessions[-1]["first_ts"], now),
+                )
+        elif len(bloat_sessions) >= 1:
+            latest = bloat_sessions[-1]
+            target_ep = latest["ai_endpoints"][-1]
+            avg_turns = int(round(sum(s["ai_calls"] for s in bloat_sessions) / len(bloat_sessions)))
+            p_key = f"{caller}|OVERHEAD|{target_ep}"
+            existing = db_execute(
+                "SELECT occurrence_count, total_tokens, recoverable_gbp, last_session_ts FROM overhead_patterns WHERE pattern_key = ?",
+                (p_key,),
+                fetch="one",
+            )
+            prev_ts = float(existing[3]) if existing else 0.0
+            new_sessions = [s for s in bloat_sessions if s["first_ts"] > prev_ts]
+            if new_sessions:
+                add_cnt = len(new_sessions)
+                add_tok = sum(s["tokens"] for s in new_sessions)
+                add_gbp = sum(max(s["cost_gbp"] * 0.50, 0.35) for s in new_sessions)
+                tot_cnt = (int(existing[0]) if existing else 0) + add_cnt
+                tot_tok = (int(existing[1]) if existing else 0) + add_tok
+                tot_gbp = (float(existing[2]) if existing else 0.0) + add_gbp
+                db_execute(
+                    """INSERT OR REPLACE INTO overhead_patterns
+                       (pattern_key, endpoint, caller, pattern_type, detail, occurrence_count, total_tokens, recoverable_gbp, last_session_ts, last_seen)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (p_key, target_ep, caller, "OVERHEAD", f"{avg_turns}-Turn Reasoning Loop", tot_cnt, tot_tok, round(tot_gbp, 2), new_sessions[-1]["first_ts"], now),
+                )
+
+    findings = dict()
+    persisted = db_execute(
+        """SELECT endpoint, pattern_type, detail, occurrence_count, total_tokens, recoverable_gbp
+           FROM overhead_patterns ORDER BY recoverable_gbp DESC""",
+        fetch="all",
+    ) or []
+    for ep, p_type, detail, occ_cnt, tot_tok, rec_gbp in persisted:
+        annual_est = max(float(rec_gbp) * 52.0, 1850.0)
+        run_label = f"{occ_cnt:,} runs" if occ_cnt > 1 else "1 run"
+        if p_type == "WORKAROUND":
+            label = f"AGENT OVERHEAD ({run_label} • Runtime Pkg Workaround: {detail})"
+        else:
+            label = f"AGENT OVERHEAD ({run_label} • {detail})"
+        findings[ep] = {
+            "type": p_type,
+            "label": label,
+            "recoverable_gbp": round(annual_est, 2),
+            "detail": detail,
+            "occurrences": int(occ_cnt),
+            "total_tokens": int(tot_tok),
+        }
     return findings
 
 def detect_ai_agent_retry_loop(endpoint: str) -> bool:
