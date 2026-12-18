@@ -333,7 +333,7 @@
             <div class="window-bar">
                 <div class="dots">
                     <div class="dot r"></div><div class="dot y"></div><div class="dot g"></div>
-                    <span class="sandbox-badge">INTERACTIVE SANDBOX — TEST v3.2.3 AI &amp; FINOPS CONTROLS</span>
+                    <span class="sandbox-badge">INTERACTIVE SANDBOX — TEST v3.4.0 AI &amp; FINOPS CONTROLS</span>
                 </div>
                 <div style="display:flex;gap:6px;flex-wrap:wrap;">
                     <button id="sov-toggle-btn" class="sb-btn sb-btn-sim" onclick="toggleSovereign()">UK/EU Sovereign AI: OFF</button>
@@ -383,13 +383,13 @@
         </div>
         <div class="grid-3">
             <div class="card">
-                <h3>1. Real LLM Token &amp; Agent Overhead Control</h3>
-                <p>Meters exact tokens across OpenAI, Anthropic, Gemini, and DeepSeek, halts runaway retry storms with <code>HTTP 451</code>, and catches recurring <strong>Agent Overhead</strong> patterns—like agents repeatedly installing packages mid-run.</p>
-            </div>     
+                <h3>1. Active LLM Cache &amp; Loop Steering</h3>
+                <p>Caches deterministic LLM calls in <code>2ms</code> for zero token cost, steers stuck agents out of retry loops with graceful <code>HTTP 200</code> guardrails, and catches multi-turn <strong>Agent Overhead</strong>.</p>
+            </div>        
             <div class="card">
-                <h3>2. Zero-Cert SNI &amp; Kernel Sidecar</h3>
-                <p>Inspects outbound TLS SNI hostnames and kernel <code>iptables</code> traffic out of the box—catching Go, Rust, Python, and Node.js calls without requiring SDK changes.</p>
-            </div>
+                <h3>2. Kernel Sidecar &amp; Context Pruning</h3>
+                <p>Intercepts outbound TLS SNI and kernel <code>iptables</code> traffic with zero SDK changes—automatically stripping null fields and bloat from <code>&gt;16KB</code> JSON tool responses before they inflate prompt tokens.</p>
+            </div>     
             <div class="card">
                 <h3>3. UK/EU Residency &amp; Spend Caps</h3>
                 <p>Enforces UK/EU sovereign AI regions (<code>eu-west-2</code>, <code>europe-west1</code>, <code>uksouth</code>), hard monthly spend limits (<code>£ / $ / €</code>), and copy-paste Terraform &amp; Kubernetes fixes.</p>
@@ -459,7 +459,7 @@
                     <ul style="list-style:none;margin:20px 0 28px;padding:0;color:#e5e7eb;font-size:14.5px;line-height:2;">
                         <li>✓ Unlimited clusters &amp; nodes</li>
                         <li>✓ Everything in Growth Team</li>
-                        <li>✓ 24/7 loop breaker &amp; Agent Overhead radar</li>
+                        <li>✓ Active LLM cache, loop steering &amp; pruning</li>
                         <li>✓ UK/EU Sovereign AI enforcement</li>
                         <li>✓ Prometheus <code>/metrics</code> &amp; mTLS</li>
                     </ul>
