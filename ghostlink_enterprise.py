@@ -717,6 +717,9 @@ def purge_old_logs():
     db_execute("DELETE FROM traffic_log WHERE timestamp < ?", (cutoff,), flush_now=False)
     db_execute("DELETE FROM overhead_patterns WHERE last_seen < ?", (cutoff,))
     db_execute(
+        "DELETE FROM overhead_patterns WHERE pattern_key NOT IN (SELECT pattern_key FROM overhead_patterns ORDER BY last_seen DESC LIMIT 5000)"
+    )
+    db_execute(
         "DELETE FROM traffic_log WHERE id NOT IN (SELECT id FROM traffic_log ORDER BY id DESC LIMIT 100000)",
         flush_now=True,
     )
