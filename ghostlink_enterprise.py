@@ -549,6 +549,18 @@ def generate_remediation_snippet(endpoint: str, caller: str, category: str, diag
         )
         return title, code
 
+    if "ROGUE EARLY-WARNING" in diagnosis:
+        title = f"Rogue Agent Containment: Domain Allowlist & Step Cap ({clean_workload})"
+        code = (
+            f"{telemetry_header}\n"
+            f"# GhostLink detected pre-spiral rogue behavior ({diagnosis}).\n"
+            f"# Enforce a strict egress allowlist and max_steps=5 guardrail on '{clean_workload}':\n\n"
+            f"ALLOWED_HOSTS = {{'{host}'}}\n"
+            f"MAX_AGENT_STEPS = 5\n"
+            f"# Set GHOSTLINK_AUTO_QUARANTINE=true (Enterprise) to pause runaway workloads automatically."
+        )
+        return title, code
+
     if "AGENT OVERHEAD" in diagnosis:
         if "Pkg Workaround" in diagnosis:
             title = f"Agent Overhead Fix: Eliminate Runtime Package Installs ({clean_workload})"
@@ -982,8 +994,11 @@ def log_request(endpoint, method, caller, status_code, body_bytes, latency_ms: i
         parsed_ep = urllib.parse.urlparse(endpoint if "://" in endpoint else f"https://{endpoint}")
         host_only = f"https://{parsed_ep.hostname}:{parsed_ep.port or 443}" if parsed_ep.hostname else endpoint
         _check_realtime_budget_cap(endpoint, host_only)
-        if AUTO_QUARANTINE_ACTIVE and not is_quarantined(host_only) and detect_ai_agent_retry_loop(endpoint):
-            set_quarantine(host_only, active=True, mode="AILOOP")
+        if AUTO_QUARANTINE_ACTIVE and not is_quarantined(host_only):
+            if detect_ai_agent_retry_loop(endpoint):
+                set_quarantine(host_only, active=True, mode="AILOOP")
+            elif detect_rogue_agent_behavior(caller, endpoint):
+                set_quarantine(host_only, active=True, mode="ROGUE")
 
 _PACKAGE_WORKAROUND_DOMAINS = (
     "pypi.org", "files.pythonhosted.org", "registry.npmjs.org",
@@ -1117,6 +1132,38 @@ def detect_agent_overhead_trajectories() -> dict:
             "trajectory_steps": t_steps or "",
         }
     return findings
+
+def detect_rogue_agent_behavior(caller: str, endpoint: str) -> str:
+    """Detects pre-spiral rogue behavioral signatures (Tool-Fanout Explosion & Exponential Token Acceleration)."""
+    if not caller:
+        return ""
+    cutoff = max(time.time() - 30.0, get_released_cutoff(endpoint))
+    rows = db_execute(
+        """SELECT endpoint, prompt_tokens FROM traffic_log
+           WHERE caller = ? AND method != 'CACHE_HIT' AND timestamp >= ? ORDER BY id ASC""",
+        (caller, cutoff),
+        fetch="all",
+    ) or []
+    if len(rows) < 4:
+        return ""
+
+    # Signature 1: Tool-Fanout Explosion (>= 5 distinct external hosts sprayed by one caller in 30s)
+    distinct_hosts = set()
+    for ep, _ in rows:
+        parsed_h = urllib.parse.urlparse(ep if "://" in ep else f"https://{ep}").hostname
+        if parsed_h:
+            distinct_hosts.add(parsed_h.lower())
+    if len(distinct_hosts) >= 5:
+        return f"ROGUE EARLY-WARNING (Tool-Fanout Explosion: {len(distinct_hosts)} domains/30s)"
+
+    # Signature 2: Exponential Token Acceleration (4 consecutive turns where prompt_tokens >= 1.5x prior turn)
+    ai_tokens = [int(p or 0) for ep, p in rows if is_ai_endpoint(ep) and int(p or 0) > 0]
+    if len(ai_tokens) >= 4:
+        recent = ai_tokens[-4:]
+        if recent[0] >= 500 and all(b >= a * 1.5 for a, b in zip(recent, recent[1:])):
+            return f"ROGUE EARLY-WARNING (Token Surge: {recent[0]:,} -> {recent[-1]:,} tok)"
+
+    return ""
 
 def detect_ai_agent_retry_loop(endpoint: str) -> bool:
     if not is_ai_endpoint(endpoint):
@@ -2034,6 +2081,7 @@ def analyze_traffic():
             mode_labels = {
                 "BUDGET": "BUDGET CAP TRIPPED",
                 "AILOOP": "AI AGENT LOOP BREAKER (Loop-Escape Steering)" if LOOP_GUARDRAIL_MODE == "steer" else "AI AGENT LOOP BREAKER (Spend Stopped)",
+                "ROGUE": "ROGUE AGENT EARLY-WARNING",
                 "RESIDENCY": "SOVEREIGN AI BLOCKED",
                 "AUTO": "AUTO-QUARANTINED",
             }
@@ -2066,6 +2114,9 @@ def analyze_traffic():
             status, badge_class, is_waste = f"AI SILENT DEGRADATION ({int(avg_bytes)}B / {avg_ms}ms)", "warning", True
         elif is_shadow_ai:
             status, badge_class, is_waste = "SHADOW AI (Unapproved Vendor)", "warning", True
+        elif detect_rogue_agent_behavior(caller_label, endpoint):
+            status = detect_rogue_agent_behavior(caller_label, endpoint)
+            badge_class, is_waste = "danger", True
         elif endpoint in agent_overhead_map:
             opt_info = agent_overhead_map[endpoint]
             status, badge_class, is_waste = opt_info["label"], "warning", True
