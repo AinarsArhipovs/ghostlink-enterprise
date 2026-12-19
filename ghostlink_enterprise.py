@@ -1019,7 +1019,7 @@ def detect_agent_overhead_trajectories() -> dict:
     for caller, ep, status, p_tok, c_tok, cost_gbp, ts in rows:
         if status >= 400:
             continue
-        c_key = caller or "unknown-service"
+        c_key = f"{caller or 'unknown-service'}|{ep}"
         plist = sessions_by_caller.setdefault(c_key, list())
         if not plist or (float(ts) - plist[-1]["last_ts"]) > 15.0:
             plist.append({
@@ -1156,8 +1156,14 @@ def detect_rogue_agent_behavior(caller: str, endpoint: str) -> str:
     if len(distinct_hosts) >= 5:
         return f"ROGUE EARLY-WARNING (Tool-Fanout Explosion: {len(distinct_hosts)} domains/30s)"
 
-    # Signature 2: Exponential Token Acceleration (4 consecutive turns where prompt_tokens >= 1.5x prior turn)
-    ai_tokens = [int(p or 0) for ep, p in rows if is_ai_endpoint(ep) and int(p or 0) > 0]
+    # Signature 2: Exponential Token Acceleration on THIS specific endpoint (4 consecutive turns >= 1.5x prior turn)
+    ep_rows = db_execute(
+        """SELECT prompt_tokens FROM traffic_log
+           WHERE caller = ? AND endpoint = ? AND method != 'CACHE_HIT' AND timestamp >= ? ORDER BY id ASC""",
+        (caller, endpoint, cutoff),
+        fetch="all",
+    ) or []
+    ai_tokens = [int(p or 0) for (p,) in ep_rows if is_ai_endpoint(endpoint) and int(p or 0) > 0]
     if len(ai_tokens) >= 4:
         recent = ai_tokens[-4:]
         if recent[0] >= 500 and all(b >= a * 1.5 for a, b in zip(recent, recent[1:])):

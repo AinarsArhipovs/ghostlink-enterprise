@@ -19,16 +19,37 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
 class MockUpstreamHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == "/api/tool-data":
+            bloated = {
+                "status": "ok",
+                "empty_field": None,
+                "blank_str": "",
+                "unused_list": [],
+                "records": [{"id": i, "null_col": None, "blob": "x" * 2000} for i in range(40)],
+            }
+            payload = json.dumps(bloated, indent=4).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+            return
+        self.send_response(200)
+        self.send_header("Content-Length", "2")
+        self.end_headers()
+        self.wfile.write(b"OK")
+
     def do_POST(self):
         length = int(self.headers.get("Content-Length", 0))
         if length > 0:
             self.rfile.read(length)
 
-        if self.path in ("/v1/chat/completions", "/v1/messages"):
+        if self.path in ("/v1/chat/completions", "/v1/messages", "/v1/embeddings", "/v1/completions"):
             payload = json.dumps({
                 "id": "chatcmpl-test",
                 "model": "gpt-4o",
-                "usage": {"prompt_tokens": 1200 + (length * 5), "completion_tokens": 600 + length},
+                "usage": {"prompt_tokens": 600 + (length * 5), "completion_tokens": 300 + length},
                 "choices": [{"message": {"role": "assistant", "content": "Verified real token metering response."}}],
             }).encode("utf-8")
         else:
@@ -41,6 +62,10 @@ class MockUpstreamHandler(BaseHTTPRequestHandler):
         self.wfile.write(payload)
 
     def log_message(self, format, *args):
+        pass
+
+class QuietHTTPServer(HTTPServer):
+    def handle_error(self, request, client_address):
         pass
 
 def create_temp_ca(tmp_dir: str):
@@ -71,10 +96,6 @@ def create_temp_ca(tmp_dir: str):
             serialization.NoEncryption(),
         ))
     return crt_path, key_path
-
-class QuietHTTPServer(HTTPServer):
-    def handle_error(self, request, client_address):
-        pass
 
 def start_mock_https_server(port: int, ca_crt: str, ca_key: str, tmp_dir: str):
     httpd = QuietHTTPServer(("127.0.0.1", port), MockUpstreamHandler)
@@ -108,7 +129,7 @@ def start_mock_https_server(port: int, ca_crt: str, ca_key: str, tmp_dir: str):
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     return httpd
 
-def send_https_via_proxy(proxy_port: int, target_host: str, target_port: int, path: str, body_dict: dict, ca_file: str):
+def send_https_via_proxy(proxy_port: int, target_host: str, target_port: int, path: str, body_dict, ca_file: str, method: str = "POST"):
     raw_sock = socket.create_connection(("127.0.0.1", proxy_port), timeout=5)
     proxy_auth = base64.b64encode(b"ghostlink:selftest-token-2026").decode("ascii")
     connect_req = (
@@ -122,19 +143,27 @@ def send_https_via_proxy(proxy_port: int, target_host: str, target_port: int, pa
         parts = resp_line.split(b" ")
         code = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 451
         raw_sock.close()
-        return code, b""
+        return code, b"", b""
 
     ctx = ssl.create_default_context(cafile=ca_file)
     tls_sock = ctx.wrap_socket(raw_sock, server_hostname=target_host)
-    body_bytes = json.dumps(body_dict).encode("utf-8")
-    http_req = (
-        f"POST {path} HTTP/1.1\r\n"
-        f"Host: {target_host}\r\n"
-        f"User-Agent: python-httpx/0.27.0\r\n"
-        f"Content-Type: application/json\r\n"
-        f"Content-Length: {len(body_bytes)}\r\n"
-        f"Connection: close\r\n\r\n"
-    ).encode("ascii") + body_bytes
+    if body_dict is not None:
+        body_bytes = json.dumps(body_dict).encode("utf-8")
+        http_req = (
+            f"{method} {path} HTTP/1.1\r\n"
+            f"Host: {target_host}\r\n"
+            f"User-Agent: python-httpx/0.27.0\r\n"
+            f"Content-Type: application/json\r\n"
+            f"Content-Length: {len(body_bytes)}\r\n"
+            f"Connection: close\r\n\r\n"
+        ).encode("ascii") + body_bytes
+    else:
+        http_req = (
+            f"{method} {path} HTTP/1.1\r\n"
+            f"Host: {target_host}\r\n"
+            f"User-Agent: python-httpx/0.27.0\r\n"
+            f"Connection: close\r\n\r\n"
+        ).encode("ascii")
     tls_sock.sendall(http_req)
 
     chunks = []
@@ -147,8 +176,8 @@ def send_https_via_proxy(proxy_port: int, target_host: str, target_port: int, pa
     raw_resp = b"".join(chunks)
     parts = raw_resp.split(b" ")
     status_code = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 500
-    _, _, resp_body = raw_resp.partition(b"\r\n\r\n")
-    return status_code, resp_body
+    resp_hdr, _, resp_body = raw_resp.partition(b"\r\n\r\n")
+    return status_code, resp_hdr, resp_body
 
 def run_selftest():
     vendor_dir = os.path.join(os.path.expanduser("~"), "Desktop", "ghostlink-vendor")
@@ -167,8 +196,7 @@ def run_selftest():
         ca_crt, ca_key = create_temp_ca(tmp_dir)
         db_path = os.path.join(tmp_dir, "selftest.db.enc")
 
-        up_loop = start_mock_https_server(9999, ca_crt, ca_key, tmp_dir)
-        up_overhead = start_mock_https_server(9998, ca_crt, ca_key, tmp_dir)
+        servers = [start_mock_https_server(p, ca_crt, ca_key, tmp_dir) for p in (9995, 9996, 9997, 9998, 9999)]
 
         env = os.environ.copy()
         env["GHOSTLINK_LICENSE_KEY"] = lic_key
@@ -183,56 +211,78 @@ def run_selftest():
         gl_proc = subprocess.Popen([sys.executable, "ghostlink_enterprise.py"], env=env)
         try:
             time.sleep(2.5)
-            print("[1/3] Firing 8 identical AI requests to port 9999 (testing Loop Breaker)...")
-            blocked_count = 0
+
+            print("[1/5] Testing Deterministic LLM Response Cache (port 9997)...")
+            send_https_via_proxy(8888, "127.0.0.1", 9997, "/v1/embeddings", {"model": "gpt-4o", "temperature": 0.0, "input": "cache me"}, ca_crt)
+            _, hdr2, _ = send_https_via_proxy(8888, "127.0.0.1", 9997, "/v1/embeddings", {"model": "gpt-4o", "temperature": 0.0, "input": "cache me"}, ca_crt)
+            cache_hit_ok = b"X-GhostLink-Cache: HIT" in hdr2
+            print(f"      Deterministic Cache Hit Verified: {cache_hit_ok}")
+
+            print("[2/5] Testing Graceful HTTP 200 Loop-Escape Steering (port 9999)...")
+            steered_count = 0
             for idx in range(1, 9):
-                code, resp_body = send_https_via_proxy(
+                code, _, resp_body = send_https_via_proxy(
                     8888, "127.0.0.1", 9999, "/v1/chat/completions",
                     {"model": "gpt-4o", "temperature": 0.7, "messages": [{"role": "user", "content": "stuck retry loop"}]},
                     ca_crt,
                 )
-                steered = b"GhostLink Autonomous Guardrail" in resp_body
-                print(f"      Loop Call #{idx}: HTTP {code}" + (" [STEERED: Loop-Escape Guardrail]" if steered else ""))
-                if code == 451 or steered:
-                    blocked_count += 1
-                time.sleep(0.5)
+                if b"GhostLink Autonomous Guardrail" in resp_body:
+                    steered_count += 1
+                time.sleep(0.35)
+            print(f"      Loop-Escape Steered Responses: {steered_count}")
 
-            print("[2/3] Firing 8 distinct-prompt LLM calls to port 9998 (testing Agent Overhead)...")
+            print("[3/5] Testing Agent Overhead Trajectory Detector (port 9998)...")
             varied_lengths = [40, 190, 85, 240, 110, 310, 95, 220]
             for turn, pad_len in enumerate(varied_lengths, start=1):
-                code, _ = send_https_via_proxy(
+                send_https_via_proxy(
                     8888, "127.0.0.1", 9998, "/v1/messages",
-                    {"model": "gpt-4o", "messages": [{"role": "user", "content": f"Step {turn}: " + ("a" * pad_len)}]},
+                    {"model": "gpt-4o", "temperature": 0.7, "messages": [{"role": "user", "content": f"Step {turn}: " + ("a" * pad_len)}]},
                     ca_crt,
                 )
-                print(f"      Session Turn #{turn}: HTTP {code}")
-                time.sleep(0.2)
+                time.sleep(0.15)
 
-            print("[3/3] Querying GhostLink HTTPS /api/audit JSON report...")
+            print("[4/5] Testing Rogue Agent Token Acceleration Detector (port 9996)...")
+            for size in (120, 320, 750, 1650):
+                send_https_via_proxy(
+                    8888, "127.0.0.1", 9996, "/v1/completions",
+                    {"model": "gpt-4o", "temperature": 0.7, "prompt": "surge " * size},
+                    ca_crt,
+                )
+                time.sleep(0.25)
+
+            print("[5/5] Testing >16KB JSON Tool-Output Pruning (port 9995)...")
+            _, tool_hdr, tool_body = send_https_via_proxy(8888, "127.0.0.1", 9995, "/api/tool-data", None, ca_crt, method="GET")
+            pruned_ok = b"X-GhostLink-Pruned: true" in tool_hdr and len(tool_body) < 45000
+            print(f"      Tool JSON Pruned ({len(tool_body):,} bytes): {pruned_ok}")
+
             auth_b64 = base64.b64encode(b"admin:SelfTestPass2026!").decode("ascii")
+            ctx_unverified = ssl._create_unverified_context()
             audit_url = "https://" + "127.0.0.1:8889/api/audit"
             req = urllib.request.Request(audit_url, headers={"Authorization": f"Basic {auth_b64}"})
-            audit = json.loads(urllib.request.urlopen(req, timeout=5, context=ssl._create_unverified_context()).read().decode("utf-8"))
+            audit = json.loads(urllib.request.urlopen(req, timeout=5, context=ctx_unverified).read().decode("utf-8"))
 
-            print("\n=== GHOSTLINK v3.4.0 LIVE SELF-TEST RESULTS ===")
+            print("\n=== GHOSTLINK v3.9.0 FULL SUITE RESULTS ===")
             print(f"MITM L7 Inspection Active : {audit.get('mitm_l7_inspection')}")
             print(f"Annual Waste Detected     : £{audit.get('annual_savings_gbp'):,.2f}/yr")
-            print(f"AI/Governance Issues      : {audit.get('zombie_endpoints')}")
-            overhead_detected = False
+            print(f"Governance/AI Issues      : {audit.get('zombie_endpoints')}")
+            overhead_ok = False
+            rogue_ok = False
             for ep in audit.get("endpoints", []):
                 diag = ep["diagnosis"]
                 if "AGENT OVERHEAD" in diag:
-                    overhead_detected = True
+                    overhead_ok = True
+                if "ROGUE" in diag:
+                    rogue_ok = True
                 print(f" -> {ep['endpoint']} | Model: {ep.get('detected_model') or 'N/A'} | Tokens: {ep.get('total_tokens')} | Status: {diag}")
 
-            if blocked_count > 0 and overhead_detected:
-                print("\n[PASS] Both AI Agent Loop Breaker (HTTP 451) AND Agent Overhead Trajectory Detector verified live!")
+            if cache_hit_ok and steered_count > 0 and overhead_ok and rogue_ok and pruned_ok:
+                print("\n[PASS] ALL 5 ENGINES VERIFIED LIVE (Cache, Steering, Overhead, Rogue Early-Warning & JSON Pruning)!")
             else:
-                print(f"\n[INFO] blocked_count={blocked_count}, overhead_detected={overhead_detected}")
+                print(f"\n[CHECK] cache={cache_hit_ok} steer={steered_count} overhead={overhead_ok} rogue={rogue_ok} prune={pruned_ok}")
         finally:
             gl_proc.terminate()
             gl_proc.wait(timeout=5)
-            up_loop.shutdown()
-            up_overhead.shutdown()
+            for s in servers:
+                s.shutdown()
 
 run_selftest()
