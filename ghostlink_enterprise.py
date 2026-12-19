@@ -389,6 +389,55 @@ def validate_license(key: str) -> dict:
         print(f"[FATAL] Invalid or forged license signature: {e}")
         sys.exit(1)
 
+def generate_local_mitm_ca(out_dir: str):
+    """Generates a ready-to-mount internal sub-CA cert & key for Layer-7 HTTPS MITM token metering."""
+    os.makedirs(out_dir, exist_ok=True)
+    ca_key = ec.generate_private_key(ec.SECP256R1())
+    subject = issuer = x509.Name([
+        x509.NameAttribute(NameOID.ORGANIZATION_NAME, "GhostLink Internal CA"),
+        x509.NameAttribute(NameOID.COMMON_NAME, "GhostLink Enterprise Layer-7 MITM Root"),
+    ])
+    now = datetime.now(timezone.utc)
+    ca_cert = (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(issuer)
+        .public_key(ca_key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(minutes=5))
+        .not_valid_after(now + timedelta(days=1825))
+        .add_extension(x509.BasicConstraints(ca=True, path_length=0), critical=True)
+        .add_extension(x509.KeyUsage(
+            digital_signature=True, content_commitment=False, key_encipherment=False,
+            data_encipherment=False, key_agreement=False, key_cert_sign=True, crl_sign=True,
+            encipher_only=False, decipher_only=False,
+        ), critical=True)
+        .add_extension(x509.SubjectKeyIdentifier.from_public_key(ca_key.public_key()), critical=False)
+        .sign(ca_key, hashes.SHA256())
+    )
+    crt_path = os.path.abspath(os.path.join(out_dir, "ghostlink-mitm-ca.crt"))
+    key_path = os.path.abspath(os.path.join(out_dir, "ghostlink-mitm-ca.key"))
+    with open(crt_path, "wb") as f:
+        f.write(ca_cert.public_bytes(serialization.Encoding.PEM))
+    fd = os.open(key_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "wb") as f:
+        f.write(ca_key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.TraditionalOpenSSL,
+            serialization.NoEncryption(),
+        ))
+    print("[+] Generated GhostLink Layer-7 MITM Sub-CA:")
+    print(f"    Certificate : {crt_path}")
+    print(f"    Private Key : {key_path} (mode 0600)")
+    print("[*] Enable Layer-7 Token Metering & Loop Steering by setting:")
+    print(f'    GHOSTLINK_MITM_CA_CERT="{crt_path}"')
+    print(f'    GHOSTLINK_MITM_CA_KEY="{key_path}"')
+
+if "--init-ca" in sys.argv:
+    idx = sys.argv.index("--init-ca")
+    target_dir = sys.argv[idx + 1] if len(sys.argv) > idx + 1 else "./ghostlink-certs"
+    generate_local_mitm_ca(target_dir)
+    sys.exit(0)
 LICENSE_INFO = validate_license(LICENSE_KEY)
 IS_ENTERPRISE = LICENSE_INFO["tier"] == "ENTERPRISE"
 AUTO_QUARANTINE_ACTIVE = IS_ENTERPRISE and AUTO_QUARANTINE_REQUESTED
@@ -1214,6 +1263,11 @@ _LLM_RESPONSE_CACHE = OrderedDict()
 _LLM_MAX_CACHE_ENTRIES = 512
 _LLM_CACHE_TTL_SECONDS = 3600.0
 _CACHE_HITS_TOTAL = 0
+_CACHE_SAVED_GBP = 0.0
+_CACHE_TOKENS_SAVED = 0
+_STEERED_CALLS_TOTAL = 0
+_STEERED_SAVED_GBP = 0.0
+_STEERED_TOKENS_SAVED = 0
 _PRUNED_BYTES_SAVED = 0
 
 def _compute_deterministic_llm_cache_key(endpoint: str, req_body: bytes) -> str:
@@ -1236,7 +1290,7 @@ def _compute_deterministic_llm_cache_key(endpoint: str, req_body: bytes) -> str:
         return ""
 
 def _get_cached_llm_response(cache_key: str) -> bytes:
-    global _CACHE_HITS_TOTAL
+    global _CACHE_HITS_TOTAL, _CACHE_SAVED_GBP, _CACHE_TOKENS_SAVED
     if not cache_key:
         return b""
     now = time.time()
@@ -1244,21 +1298,28 @@ def _get_cached_llm_response(cache_key: str) -> bytes:
         entry = _LLM_RESPONSE_CACHE.get(cache_key)
         if not entry:
             return b""
-        expires_at, raw_http_resp = entry
+        expires_at, raw_http_resp, saved_gbp, saved_toks = entry
         if expires_at <= now:
             del _LLM_RESPONSE_CACHE[cache_key]
             return b""
         _LLM_RESPONSE_CACHE.move_to_end(cache_key)
         _CACHE_HITS_TOTAL += 1
+        _CACHE_SAVED_GBP += float(saved_gbp)
+        _CACHE_TOKENS_SAVED += int(saved_toks)
         return raw_http_resp
 
-def _store_cached_llm_response(cache_key: str, raw_http_resp: bytes):
+def _store_cached_llm_response(cache_key: str, raw_http_resp: bytes, exact_cost_gbp: float, total_tokens: int):
     if not cache_key or not raw_http_resp or len(raw_http_resp) > 65536:
         return
     with _LLM_CACHE_LOCK:
         if len(_LLM_RESPONSE_CACHE) >= _LLM_MAX_CACHE_ENTRIES and cache_key not in _LLM_RESPONSE_CACHE:
             _LLM_RESPONSE_CACHE.popitem(last=False)
-        _LLM_RESPONSE_CACHE[cache_key] = (time.time() + _LLM_CACHE_TTL_SECONDS, raw_http_resp)
+        _LLM_RESPONSE_CACHE[cache_key] = (
+            time.time() + _LLM_CACHE_TTL_SECONDS,
+            raw_http_resp,
+            float(exact_cost_gbp),
+            int(total_tokens),
+        )
 
 def build_loop_escape_response(endpoint: str) -> bytes:
     """Generates a valid HTTP 200 OpenAI/Anthropic assistant steering message so stuck agents break out gracefully."""
@@ -1386,20 +1447,19 @@ def relay_mitm_https_stream(raw_client_sock: socket.socket, host: str, pinned_ip
             q_mode = get_quarantined_map().get(host_label) or get_quarantined_map().get(full_endpoint)
             if q_mode is not None:
                 if q_mode == "AILOOP" and LOOP_GUARDRAIL_MODE == "steer" and is_ai_endpoint(full_endpoint):
+                    global _STEERED_CALLS_TOTAL, _STEERED_SAVED_GBP, _STEERED_TOKENS_SAVED
+                    avg_row = db_execute(
+                        "SELECT AVG(exact_cost_gbp), AVG(prompt_tokens + completion_tokens) FROM traffic_log WHERE endpoint = ? AND exact_cost_gbp > 0",
+                        (full_endpoint,),
+                        fetch="one",
+                    ) or (0.0, 0)
+                    _STEERED_CALLS_TOTAL += 1
+                    _STEERED_SAVED_GBP += float(avg_row[0] or 0.0)
+                    _STEERED_TOKENS_SAVED += int(avg_row[1] or 0)
                     steer_resp = build_loop_escape_response(full_endpoint)
                     client_tls.sendall(steer_resp)
                     log_request(full_endpoint, m_method, caller, 200, b"GHOSTLINK_LOOP_STEER", 1)
                     return
-                stub = b'{"error":{"message":"Blocked by GhostLink FinOps/AI Circuit Breaker","type":"ghostlink_quarantined"}}'
-                resp_hdr = (
-                    b"HTTP/1.1 451 Unavailable For Legal Reasons\r\n"
-                    b"Content-Type: application/json\r\n"
-                    b"Connection: close\r\n"
-                    + f"Content-Length: {len(stub)}\r\n\r\n".encode("ascii")
-                )
-                client_tls.sendall(resp_hdr + stub)
-                log_request(full_endpoint, m_method, caller, 451, stub, 0)
-                return
 
             req_content_len = None
             req_chunked = False
@@ -1535,10 +1595,12 @@ def relay_mitm_https_stream(raw_client_sock: socket.socket, host: str, pinned_ip
                         if real_status == 200 and not req_chunked and (req_content_len or 0) > 0 and resp_content_len <= 49152:
                             full_resp_chunks.append(chunk)
                     if full_resp_chunks and not server_wants_close:
+                        raw_resp_payload = b"".join(full_resp_chunks)
                         c_key = _compute_deterministic_llm_cache_key(full_endpoint, b"".join(req_body_chunks))
                         if c_key:
+                            _, p_tok, c_tok, real_cost_gbp = extract_ai_token_usage(full_endpoint, raw_resp_payload)
                             cached_hdr = resp_hdr_block[:-4] + b"\r\nX-GhostLink-Cache: HIT\r\n\r\n"
-                            _store_cached_llm_response(c_key, cached_hdr + b"".join(full_resp_chunks))
+                            _store_cached_llm_response(c_key, cached_hdr + raw_resp_payload, real_cost_gbp, p_tok + c_tok)
                 else:
                     while True:
                         if up_buf:
@@ -1950,6 +2012,7 @@ def analyze_traffic():
         is_silent_llm_degradation = is_ai and total >= 5 and errors == 0 and (avg_bytes in range(0, 120) or avg_ms >= 4500)
 
         status, badge_class, is_waste = "HEALTHY", "healthy", False
+        traj_steps = ""
 
         if is_q:
             mode_labels = {
@@ -1960,6 +2023,8 @@ def analyze_traffic():
             }
             label_prefix = mode_labels.get(q_mode, "QUARANTINED")
             status, badge_class, is_waste = f"{label_prefix} (Spend Stopped)", "quarantined", True
+            if q_mode == "RESIDENCY":
+                security_risks += 1
         elif is_residency_breach:
             status, badge_class, is_waste = "DATA RESIDENCY VIOLATION (Non-UK/EU AI)", "danger", True
             security_risks += 1
@@ -1989,6 +2054,7 @@ def analyze_traffic():
             opt_info = agent_overhead_map[endpoint]
             status, badge_class, is_waste = opt_info["label"], "warning", True
             est_annual_cost = max(est_annual_cost, opt_info["recoverable_gbp"])
+            traj_steps = opt_info.get("trajectory_steps", "")
         elif endpoint.startswith("http://"):
             status, badge_class = "SECURITY RISK (Unencrypted HTTP)", "danger"
             security_risks += 1
@@ -2014,6 +2080,7 @@ def analyze_traffic():
 
         report.append({
             "endpoint": endpoint,
+            "trajectory_steps": traj_steps,
             "top_caller": caller_label,
             "category": category,
             "detected_model": detected_model or "",
@@ -2124,6 +2191,8 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
         elif self.path == "/action/sovereign":
             new_state = "false" if is_sovereign_eu_mode() else "true"
             db_execute("INSERT OR REPLACE INTO system_state (key, value) VALUES ('sovereign_eu', ?)", (new_state,), flush_now=True)
+            if new_state == "false":
+                db_execute("DELETE FROM quarantined_endpoints WHERE mode = 'RESIDENCY'", flush_now=True)
             security_audit_log("SOVEREIGN_AI_TOGGLED", f"UK/EU Sovereign AI mode set to {new_state}", self.client_address[0])
         elif self.path == "/action/currency":
             new_curr = params.get("currency", ["GBP"]).pop(0).upper()
@@ -2298,7 +2367,11 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
                     + tag("button", "type='submit' class='fix-link' style='cursor:pointer;'", "Approve AI")
                 )
                 if i["is_shadow_ai"]
-                else ""
+                else (
+                    tag("span", "style='background:rgba(63,185,80,0.12);border:1px solid rgba(63,185,80,0.35);color:#3fb950;padding:4px 8px;border-radius:6px;font-size:11px;font-weight:600;'", "✓ Approved")
+                    if i["category"] == "AI / LLM Inference"
+                    else ""
+                )
             )
 
             cap_form = tag(
@@ -2321,6 +2394,14 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
                 "div", "style='display:flex;gap:6px;align-items:center;flex-wrap:wrap;'",
                 quarantine_form + approve_ai_btn + tag("a", f"href='/fix?endpoint={encoded_ep}' class='fix-link'", "Get Fix")
             )
+            trace_box = ""
+            if i.get("trajectory_steps"):
+                safe_trace = html.escape(i["trajectory_steps"])
+                trace_box = tag(
+                    "details", "style='margin-top:6px;'",
+                    tag("summary", "style='cursor:pointer;color:#58a6ff;font-size:11.5px;font-weight:600;'", "Inspect Session Trajectory")
+                    + tag("pre", "style='background:#0d1117;border:1px solid #30363d;border-radius:6px;padding:8px;margin-top:4px;font-size:11px;color:#c9d1d9;white-space:pre-wrap;'", safe_trace)
+                )
 
             rows_list.append(
                 tag(
@@ -2331,7 +2412,7 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
                     + tag("td", "class='waste'", waste_str)
                     + tag("td", "", cap_form)
                     + tag("td", "", tag("span", f"class='badge {i['badge_class']}'", safe_diag))
-                    + tag("td", "", actions_div)
+                    + tag("td", "", actions_div + trace_box)
                 )
             )
 
@@ -2373,7 +2454,7 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
             ".export-bar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;}"
             ".export-btn{background:#21262d;border:1px solid #30363d;color:#c9d1d9;padding:7px 12px;border-radius:6px;font-size:12px;font-weight:600;text-decoration:none;}"
             ".export-btn:hover{background:#30363d;color:#fff;}"
-            ".grid{display:grid;grid-template-columns:repeat(3,1fr);gap:20px;margin-bottom:24px;}"
+            ".grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:20px;margin-bottom:24px;}"
             ".card{background:#161b22;border:1px solid #30363d;border-radius:8px;padding:20px;}"
             ".card-label{font-size:13px;color:#8b949e;text-transform:uppercase;}.card-val{font-size:32px;font-weight:700;margin-top:8px;color:#58a6ff;}"
             ".card-val.green{color:#3fb950;}.card-val.red{color:#f85149;}"
@@ -2410,11 +2491,46 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
             + tag("a", "href='/api/export.csv' class='export-btn'", "Export CSV Report")
             + tag("a", "href='/api/audit' class='export-btn'", "Export Audit JSON")
         )
+        live_saved_gbp = float(_CACHE_SAVED_GBP + _STEERED_SAVED_GBP)
+        tokens_saved_total = int(_CACHE_TOKENS_SAVED + _STEERED_TOKENS_SAVED)
+        pruned_kb = round(_PRUNED_BYTES_SAVED / 1024.0, 1)
+        safe_tok_disp = html.escape(PROXY_TOKEN)
+        proxy_cmd_text = (
+            f"export HTTP_PROXY=\"http://ghostlink:{safe_tok_disp}@127.0.0.1:{PROXY_PORT}\"\r\n"
+            f"export HTTPS_PROXY=\"http://ghostlink:{safe_tok_disp}@127.0.0.1:{PROXY_PORT}\""
+        )
+        ca_cmd_text = (
+            "python3 ghostlink_enterprise.py --init-ca ./certs\r\n"
+            "export GHOSTLINK_MITM_CA_CERT=\"./certs/ghostlink-mitm-ca.crt\"\r\n"
+            "export GHOSTLINK_MITM_CA_KEY=\"./certs/ghostlink-mitm-ca.key\""
+        )
+
         cards_html = tag(
             "div", "class='grid'",
-            tag("div", "class='card'", tag("div", "class='card-label'", "Est. Annual Recoverable Waste") + tag("div", "class='card-val green'", fmt_currency(total_savings)))
-            + tag("div", "class='card'", tag("div", "class='card-label'", "Governance & AI Issues") + tag("div", "class='card-val'", str(zombie_count)))
-            + tag("div", "class='card'", tag("div", "class='card-label'", "Security & Residency Risks") + tag("div", "class='card-val red'", str(security_risks)))
+            tag("div", "class='card' style='border-color:#238636;'",
+                tag("div", "class='card-label'", "Actual Spend Saved (Live)")
+                + tag("div", "class='card-val green'", fmt_currency(live_saved_gbp))
+                + tag("div", "style='font-size:11.5px;color:#8b949e;margin-top:4px;'", f"{tokens_saved_total:,} tokens + {pruned_kb} KB pruned"))
+            + tag("div", "class='card'",
+                tag("div", "class='card-label'", "Est. Annual Recoverable Waste")
+                + tag("div", "class='card-val'", fmt_currency(total_savings))
+                + tag("div", "style='font-size:11.5px;color:#8b949e;margin-top:4px;'", f"{zombie_count} optimization & governance items"))
+            + tag("div", "class='card'",
+                tag("div", "class='card-label'", "Cache Hits & Steered Loops")
+                + tag("div", "class='card-val' style='color:#58a6ff;'", f"{_CACHE_HITS_TOTAL} / {_STEERED_CALLS_TOTAL}")
+                + tag("div", "style='font-size:11.5px;color:#8b949e;margin-top:4px;'", f"Mode: {LOOP_GUARDRAIL_MODE.upper()} • {'L7 MITM' if MITM_ENABLED else 'TLS SNI'}"))
+            + tag("div", "class='card'",
+                tag("div", "class='card-label'", "Security & Residency Risks")
+                + tag("div", "class='card-val red'", str(security_risks))
+                + tag("div", "style='font-size:11.5px;color:#8b949e;margin-top:4px;'", f"{total_calls_all:,} total calls inspected"))
+        ) + tag(
+            "details", "style='background:#161b22;border:1px solid #30363d;border-radius:8px;padding:12px 16px;margin-bottom:18px;'",
+            tag("summary", "style='cursor:pointer;color:#58a6ff;font-weight:700;font-size:13.5px;'", "⚡ Quick Setup: Connect Your AI Agents & Enable Layer-7 Token Metering")
+            + tag("div", "style='margin-top:10px;color:#c9d1d9;font-size:12.5px;line-height:1.6;'",
+                tag("div", "", "1. Route any Python, Node.js, or container workload through GhostLink's authenticated forward proxy:")
+                + tag("pre", "style='background:#0d1117;border:1px solid #30363d;border-radius:6px;padding:10px;color:#79c0ff;overflow-x:auto;margin:6px 0 10px;'", proxy_cmd_text)
+                + tag("div", "", "2. To unlock Layer-7 Token Metering, Deterministic Caching & Loop-Escape Steering, generate an internal sub-CA:")
+                + tag("pre", "style='background:#0d1117;border:1px solid #30363d;border-radius:6px;padding:10px;color:#79c0ff;overflow-x:auto;margin:6px 0 0;'", ca_cmd_text))
         )
         filter_pills = tag(
             "div", "class='filter-pills'",
