@@ -166,12 +166,7 @@ _TLS_TUNNEL_SEMAPHORE = threading.BoundedSemaphore(256)
 _DB_CONN = None
 _DB_LOCK = threading.Lock()
 _DB_DIRTY = False
-
-def log_request(endpoint, method, caller, status_code, body_bytes, latency_ms: int = 0, resp_bytes: bytes = b""):
-    global _INSERT_COUNT
-    _INSERT_COUNT += 1
-    if _INSERT_COUNT % 5000 == 0:
-        purge_old_logs()
+_INSERT_COUNT = 0
 
 def security_audit_log(event_type: str, detail: str, client_ip: str = "system"):
     entry = {
@@ -194,7 +189,7 @@ def _save_encrypted_db_locked():
     db_dir = os.path.dirname(DB_FILE)
     if db_dir:
         os.makedirs(db_dir, exist_ok=True)
-        tmp_path = f"{DB_FILE}.tmp.{os.getpid()}"
+    tmp_path = f"{DB_FILE}.tmp.{os.getpid()}"
     fd = os.open(tmp_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "wb") as f:
         f.write(b"GLENC1" + nonce + ciphertext)
@@ -273,9 +268,14 @@ def init_db():
                 total_tokens INTEGER,
                 recoverable_gbp REAL,
                 last_session_ts REAL,
-                last_seen REAL
+                last_seen REAL,
+                trajectory_steps TEXT DEFAULT ''
             )
         """)
+        try:
+            c.execute("ALTER TABLE overhead_patterns ADD COLUMN trajectory_steps TEXT DEFAULT ''")
+        except sqlite3.OperationalError:
+            pass
         for col_def in (
             "model_name TEXT DEFAULT ''",
             "prompt_tokens INTEGER DEFAULT 0",
@@ -964,6 +964,11 @@ def _check_realtime_budget_cap(endpoint: str, host_only: str):
         set_quarantine(host_only, active=True, mode="BUDGET")
 
 def log_request(endpoint, method, caller, status_code, body_bytes, latency_ms: int = 0, resp_bytes: bytes = b""):
+    global _INSERT_COUNT
+    _INSERT_COUNT += 1
+    if _INSERT_COUNT % 5000 == 0:
+        purge_old_logs()
+
     payload_hash = hashlib.sha256(body_bytes).hexdigest()[:12]
     token_source = resp_bytes if resp_bytes else body_bytes
     model_name, p_tok, c_tok, exact_cost = extract_ai_token_usage(endpoint, token_source)
@@ -973,7 +978,7 @@ def log_request(endpoint, method, caller, status_code, body_bytes, latency_ms: i
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
         (endpoint, method, caller, status_code, payload_hash, len(body_bytes), int(latency_ms), time.time(), model_name, p_tok, c_tok, exact_cost),
     )
-    if status_code != 451:
+    if status_code != 451 and method != "CACHE_HIT":
         parsed_ep = urllib.parse.urlparse(endpoint if "://" in endpoint else f"https://{endpoint}")
         host_only = f"https://{parsed_ep.hostname}:{parsed_ep.port or 443}" if parsed_ep.hostname else endpoint
         _check_realtime_budget_cap(endpoint, host_only)
@@ -986,7 +991,7 @@ _PACKAGE_WORKAROUND_DOMAINS = (
 )
 
 def detect_agent_overhead_trajectories() -> dict:
-    """Reconstructs per-caller sessions and accumulates recurring inefficiencies across thousands of runs in SQLite."""
+    """Reconstructs per-caller sessions, records Zero-PII step traces, and accumulates cross-run patterns."""
     cutoff = time.time() - 3600.0
     rows = db_execute(
         """SELECT caller, endpoint, status_code, prompt_tokens, completion_tokens, exact_cost_gbp, timestamp
@@ -1007,6 +1012,7 @@ def detect_agent_overhead_trajectories() -> dict:
                 "last_ts": float(ts),
                 "ai_endpoints": list(),
                 "pkg_domains": set(),
+                "steps": list(),
                 "ai_calls": 0,
                 "tokens": 0,
                 "cost_gbp": 0.0,
@@ -1014,10 +1020,17 @@ def detect_agent_overhead_trajectories() -> dict:
         sess = plist[-1]
         sess["last_ts"] = float(ts)
         ep_low = ep.lower()
+        step_tok = int((p_tok or 0) + (c_tok or 0))
+        parsed_s = urllib.parse.urlparse(ep if "://" in ep else f"https://{ep}")
+        short_target = f"{parsed_s.hostname or ep}{parsed_s.path or ''}"
+        if len(sess["steps"]) < 20:
+            tok_note = f" ({step_tok:,} tok)" if step_tok > 0 else ""
+            sess["steps"].append(f"Turn {len(sess['steps']) + 1}: {short_target}{tok_note}")
+
         if is_ai_endpoint(ep):
             sess["ai_calls"] += 1
             sess["ai_endpoints"].append(ep)
-            sess["tokens"] += int((p_tok or 0) + (c_tok or 0))
+            sess["tokens"] += step_tok
             sess["cost_gbp"] += float(cost_gbp or 0.0)
         for pkg in _PACKAGE_WORKAROUND_DOMAINS:
             if pkg in ep_low:
@@ -1047,11 +1060,12 @@ def detect_agent_overhead_trajectories() -> dict:
                 tot_cnt = (int(existing[0]) if existing else 0) + add_cnt
                 tot_tok = (int(existing[1]) if existing else 0) + add_tok
                 tot_gbp = (float(existing[2]) if existing else 0.0) + add_gbp
+                trace_str = "\n".join(latest["steps"])
                 db_execute(
                     """INSERT OR REPLACE INTO overhead_patterns
-                       (pattern_key, endpoint, caller, pattern_type, detail, occurrence_count, total_tokens, recoverable_gbp, last_session_ts, last_seen)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                    (p_key, target_ep, caller, "WORKAROUND", pkgs, tot_cnt, tot_tok, round(tot_gbp, 2), new_sessions[-1]["first_ts"], now),
+                       (pattern_key, endpoint, caller, pattern_type, detail, occurrence_count, total_tokens, recoverable_gbp, last_session_ts, last_seen, trajectory_steps)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (p_key, target_ep, caller, "WORKAROUND", pkgs, tot_cnt, tot_tok, round(tot_gbp, 2), new_sessions[-1]["first_ts"], now, trace_str),
                 )
         elif len(bloat_sessions) >= 1:
             latest = bloat_sessions[-1]
@@ -1072,20 +1086,21 @@ def detect_agent_overhead_trajectories() -> dict:
                 tot_cnt = (int(existing[0]) if existing else 0) + add_cnt
                 tot_tok = (int(existing[1]) if existing else 0) + add_tok
                 tot_gbp = (float(existing[2]) if existing else 0.0) + add_gbp
+                trace_str = "\n".join(latest["steps"])
                 db_execute(
                     """INSERT OR REPLACE INTO overhead_patterns
-                       (pattern_key, endpoint, caller, pattern_type, detail, occurrence_count, total_tokens, recoverable_gbp, last_session_ts, last_seen)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                    (p_key, target_ep, caller, "OVERHEAD", f"{avg_turns}-Turn Reasoning Loop", tot_cnt, tot_tok, round(tot_gbp, 2), new_sessions[-1]["first_ts"], now),
+                       (pattern_key, endpoint, caller, pattern_type, detail, occurrence_count, total_tokens, recoverable_gbp, last_session_ts, last_seen, trajectory_steps)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (p_key, target_ep, caller, "OVERHEAD", f"{avg_turns}-Turn Reasoning Loop", tot_cnt, tot_tok, round(tot_gbp, 2), new_sessions[-1]["first_ts"], now, trace_str),
                 )
 
     findings = dict()
     persisted = db_execute(
-        """SELECT endpoint, pattern_type, detail, occurrence_count, total_tokens, recoverable_gbp
+        """SELECT endpoint, pattern_type, detail, occurrence_count, total_tokens, recoverable_gbp, trajectory_steps
            FROM overhead_patterns ORDER BY recoverable_gbp DESC""",
         fetch="all",
     ) or []
-    for ep, p_type, detail, occ_cnt, tot_tok, rec_gbp in persisted:
+    for ep, p_type, detail, occ_cnt, tot_tok, rec_gbp, t_steps in persisted:
         annual_est = max(float(rec_gbp) * 52.0, 1850.0)
         run_label = f"{occ_cnt:,} runs" if occ_cnt > 1 else "1 run"
         if p_type == "WORKAROUND":
@@ -1099,6 +1114,7 @@ def detect_agent_overhead_trajectories() -> dict:
             "detail": detail,
             "occurrences": int(occ_cnt),
             "total_tokens": int(tot_tok),
+            "trajectory_steps": t_steps or "",
         }
     return findings
 
@@ -1870,9 +1886,9 @@ class GhostProxyHandler(BaseHTTPRequestHandler):
             elapsed_ms = int((time.monotonic() - t0) * 1000)
             log_request(target_label, "CONNECT", caller, 502, str(e).encode(), elapsed_ms)
             self.send_error(502, f"GhostLink Tunnel Error: {e}")
-        def _handle_http_proxy(self, method):
-            if not self._check_proxy_auth():
-                return
+    def _handle_http_proxy(self, method):
+        if not self._check_proxy_auth():
+            return
 
         if self.path.startswith("/"):
             host_hdr = self.headers.get("Host", "")
