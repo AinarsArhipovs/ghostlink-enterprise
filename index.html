@@ -333,7 +333,7 @@
             <div class="window-bar">
                 <div class="dots">
                     <div class="dot r"></div><div class="dot y"></div><div class="dot g"></div>
-                    <span class="sandbox-badge">INTERACTIVE SANDBOX — TEST v3.9.1 AI &amp; FINOPS CONTROLS</span>
+                    <span class="sandbox-badge">INTERACTIVE SANDBOX — TEST v3.9.5 AI &amp; FINOPS CONTROLS</span>
                 </div>
                 <div style="display:flex;gap:6px;flex-wrap:wrap;">
                     <button id="sov-toggle-btn" class="sb-btn sb-btn-sim" onclick="toggleSovereign()">UK/EU Sovereign AI: OFF</button>
@@ -424,6 +424,65 @@
                 <div class="roi-number" id="savings-output">£40,500</div>
                 <div style="font-size: 14px; color: #d1d5db; margin-bottom: 20px;">Payback period: <strong>Less than 3 weeks</strong></div>
                 <a href="#pricing" class="btn btn-primary" style="width: 100%;">Reclaim This Budget Now</a>
+            </div>
+        </div>
+    </section>
+
+    <!-- Architecture Diagram & Verified Performance Benchmarks -->
+    <section id="architecture" style="max-width:1100px;margin:64px auto;padding:0 24px;">
+        <h2 style="font-size:28px;color:#f0f6fc;text-align:center;margin-bottom:10px;">Zero-Code Kernel &amp; Layer-7 Architecture</h2>
+        <p style="color:#8b949e;text-align:center;max-width:680px;margin:0 auto 32px;font-size:15px;">
+            Deployed as a non-root Kubernetes DaemonSet or Docker sidecar. Outbound traffic is intercepted transparently—zero SDK imports, zero prompt storage, and sub-2ms proxy overhead.
+        </p>
+
+        <!-- Clean SVG/Flex Architecture Flow -->
+        <div style="background:#161b22;border:1px solid #30363d;border-radius:12px;padding:28px;margin-bottom:32px;overflow-x:auto;">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:14px;min-width:760px;">
+                <div style="flex:1;background:#0d1117;border:1px solid #30363d;border-radius:8px;padding:16px;text-align:center;">
+                    <div style="font-size:11px;color:#58a6ff;font-weight:700;text-transform:uppercase;">1. Customer Workload</div>
+                    <div style="font-size:15px;font-weight:700;color:#f0f6fc;margin:6px 0;">Python / Node / Go Pods</div>
+                    <div style="font-size:12px;color:#8b949e;">Unmodified OpenAI, Anthropic, LangChain &amp; tool calls</div>
+                </div>
+                <div style="color:#58a6ff;font-weight:800;font-size:20px;">&#8594;</div>
+                <div style="flex:1.3;background:#0d1117;border:1px solid #238636;border-radius:8px;padding:16px;text-align:center;">
+                    <div style="font-size:11px;color:#3fb950;font-weight:700;text-transform:uppercase;">2. GhostLink v3.9.5 Sidecar</div>
+                    <div style="font-size:15px;font-weight:700;color:#f0f6fc;margin:6px 0;">5-Engine Active Proxy</div>
+                    <div style="font-size:12px;color:#8b949e;">2ms Cache &bull; HTTP 200 Loop Steering &bull; JSON Pruning &bull; Rogue Radar &bull; Sovereign Guard</div>
+                </div>
+                <div style="color:#58a6ff;font-weight:800;font-size:20px;">&#8594;</div>
+                <div style="flex:1;background:#0d1117;border:1px solid #30363d;border-radius:8px;padding:16px;text-align:center;">
+                    <div style="font-size:11px;color:#d2a8ff;font-weight:700;text-transform:uppercase;">3. External Egress</div>
+                    <div style="font-size:15px;font-weight:700;color:#f0f6fc;margin:6px 0;">LLM &amp; Cloud APIs</div>
+                    <div style="font-size:12px;color:#8b949e;">Only uncached, policy-compliant traffic leaves your VPC</div>
+                </div>
+            </div>
+            <div style="margin-top:16px;padding-top:14px;border-top:1px solid #21262d;display:flex;justify-content:space-between;flex-wrap:wrap;gap:12px;font-size:12px;color:#8b949e;">
+                <span>&#128274; <strong>Zero-PII Storage:</strong> Only 12-char SHA-256 hashes &amp; token counts saved in <code>AES-256-GCM</code></span>
+                <span>&#128202; <strong>Exports:</strong> HTTPS UI (:8889) &bull; Prometheus <code>/metrics</code> &bull; Slack Alerts &bull; CSV / JSON</span>
+            </div>
+        </div>
+
+        <!-- Verified Performance & Optimization Benchmarks -->
+        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:18px;">
+            <div style="background:#161b22;border:1px solid #30363d;border-radius:10px;padding:20px;">
+                <div style="font-size:12px;color:#8b949e;text-transform:uppercase;font-weight:700;">Deterministic Cache Hit</div>
+                <div style="font-size:30px;font-weight:800;color:#3fb950;margin:6px 0;">&lt; 2 ms</div>
+                <div style="font-size:12.5px;color:#c9d1d9;">100% token cost eliminated on repeated <code>temperature &le; 0.2</code> calls</div>
+            </div>
+            <div style="background:#161b22;border:1px solid #30363d;border-radius:10px;padding:20px;">
+                <div style="font-size:12px;color:#8b949e;text-transform:uppercase;font-weight:700;">Tool JSON Context Pruning</div>
+                <div style="font-size:30px;font-weight:800;color:#58a6ff;margin:6px 0;">45–65%</div>
+                <div style="font-size:12.5px;color:#c9d1d9;">Payload reduction on <code>&gt;16KB</code> unsigned JSON tool responses</div>
+            </div>
+            <div style="background:#161b22;border:1px solid #30363d;border-radius:10px;padding:20px;">
+                <div style="font-size:12px;color:#8b949e;text-transform:uppercase;font-weight:700;">Loop &amp; Rogue Detection</div>
+                <div style="font-size:30px;font-weight:800;color:#f85149;margin:6px 0;">Turn 4–6</div>
+                <div style="font-size:12.5px;color:#c9d1d9;">Steers stuck agents out of retry storms via valid <code>HTTP 200</code> guardrails</div>
+            </div>
+            <div style="background:#161b22;border:1px solid #30363d;border-radius:10px;padding:20px;">
+                <div style="font-size:12px;color:#8b949e;text-transform:uppercase;font-weight:700;">Sidecar Footprint</div>
+                <div style="font-size:30px;font-weight:800;color:#f0f6fc;margin:6px 0;">~48 MB</div>
+                <div style="font-size:12.5px;color:#c9d1d9;">Non-root <code>UID 1000</code> container with read-only root filesystem</div>
             </div>
         </div>
     </section>
