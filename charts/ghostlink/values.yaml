@@ -2,7 +2,7 @@ replicaCount: 1
 
 image:
   repository: ghcr.io/ainarsarhipovs/ghostlink-enterprise
-  tag: "3.9.0"
+  tag: "3.9.1"
   pullPolicy: IfNotPresent
 
 license:
