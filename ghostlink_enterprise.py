@@ -2413,6 +2413,8 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
                 continue
             if active_filter == "security" and not (item["diagnosis"].startswith("SECURITY") or item["diagnosis"].startswith("DATA RESIDENCY")):
                 continue
+            if active_filter == "rogue" and not ("ROGUE" in item["diagnosis"] or "AGENT OVERHEAD" in item["diagnosis"]):
+                continue
             if search_q and (search_q not in item["endpoint"].lower() and search_q not in item["top_caller"].lower()):
                 continue
             filtered_report.append(item)
@@ -2609,6 +2611,7 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
             "div", "class='filter-pills'",
             tag("a", f"href='/?filter=all' class='fpill {'active' if active_filter == 'all' else ''}'", f"All ({len(report)})")
             + tag("a", f"href='/?filter=waste' class='fpill {'active' if active_filter == 'waste' else ''}'", "Waste & AI Loops")
+            + tag("a", f"href='/?filter=rogue' class='fpill {'active' if active_filter == 'rogue' else ''}'", "Rogue & Overhead")
             + tag("a", f"href='/?filter=ai' class='fpill {'active' if active_filter == 'ai' else ''}'", "AI / LLM Only")
             + tag("a", f"href='/?filter=security' class='fpill {'active' if active_filter == 'security' else ''}'", "Security & Residency")
         )
