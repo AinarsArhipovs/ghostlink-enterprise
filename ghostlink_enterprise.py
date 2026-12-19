@@ -450,28 +450,23 @@ MTLS_ENABLED = bool(TLS_ENABLED and MTLS_CA_FILE and IS_ENTERPRISE)
 
 def classify_endpoint_economics(endpoint: str, total_calls: int, total_bytes: int, elapsed_hours: float) -> tuple:
     ep_lower = endpoint.lower()
-    projected_monthly_calls = (total_calls / elapsed_hours) * HOURS_PER_MONTH
     projected_monthly_gb = ((total_bytes / (1024 ** 3)) / elapsed_hours) * HOURS_PER_MONTH
     annual_egress_gbp = projected_monthly_gb * EGRESS_COST_PER_GB * 12
 
-    if any(k in ep_lower for k in AI_VENDOR_KEYWORDS):
+    if any(k in ep_lower for k in AI_VENDOR_KEYWORDS) or any(p in ep_lower for p in _AI_PATH_MARKERS):
         category = "AI / LLM Inference"
-        per_1k_rate = 12.50
     elif any(k in ep_lower for k in ("twilio.com", "sendgrid.com", "vonage.com")):
         category = "Comms / SMS API"
-        per_1k_rate = 32.00
     elif any(k in ep_lower for k in ("stripe.com", "adyen.com", "plaid.com")):
         category = "FinTech / Payment API"
-        per_1k_rate = 0.85
     elif "amazonaws.com" in ep_lower:
         category = "AWS NAT Bypass"
-        per_1k_rate = 0.25
+        # Real AWS NAT Gateway processing fee (£0.036/GB) + data transfer egress
+        annual_egress_gbp = projected_monthly_gb * (0.036 + EGRESS_COST_PER_GB) * 12
     else:
         category = "REST / SaaS API"
-        per_1k_rate = 0.45
 
-    annual_api_gbp = (projected_monthly_calls / 1000.0) * per_1k_rate * 12
-    total_annual = round(annual_egress_gbp + annual_api_gbp, 2)
+    total_annual = round(annual_egress_gbp, 2)
     return total_annual, round(total_annual / 12.0, 2), category
 def generate_remediation_snippet(endpoint: str, caller: str, category: str, diagnosis: str) -> tuple:
     parsed = urllib.parse.urlparse(endpoint if "://" in endpoint else f"https://{endpoint}")
@@ -2060,13 +2055,19 @@ def analyze_traffic():
         caller_label = top_caller or "unknown-service"
         avg_ms = int(round(avg_latency or 0))
         avg_bytes = total_bytes / max(total, 1)
-        elapsed_hours = max((last_seen - first_seen) / 3600.0, 1 / 60.0)
+        raw_span_sec = max(float(last_seen) - float(first_seen), 0.0)
+        has_baseline = (total >= 5 and raw_span_sec >= 300.0) or (sum_exact_gbp or 0.0) >= 0.05
+        elapsed_hours = max(raw_span_sec / 3600.0, 5.0 / 60.0)
         est_annual_cost, est_monthly_cost, category = classify_endpoint_economics(endpoint, total, total_bytes, elapsed_hours)
 
         total_tokens = int((sum_p_tok or 0) + (sum_c_tok or 0))
-        if (sum_exact_gbp or 0.0) > 0:
-            est_monthly_cost = round((float(sum_exact_gbp) / elapsed_hours) * HOURS_PER_MONTH, 2)
+        observed_spend_gbp = round(float(sum_exact_gbp or 0.0), 4)
+        if observed_spend_gbp > 0:
+            est_monthly_cost = round((observed_spend_gbp / elapsed_hours) * HOURS_PER_MONTH, 2)
             est_annual_cost = round(est_monthly_cost * 12.0, 2)
+        if not has_baseline:
+            est_annual_cost = 0.0
+            est_monthly_cost = 0.0
 
         parsed_ep = urllib.parse.urlparse(endpoint if "://" in endpoint else f"https://{endpoint}")
         host_only = f"https://{parsed_ep.hostname}:{parsed_ep.port or 443}" if parsed_ep.hostname else endpoint
@@ -2110,7 +2111,7 @@ def analyze_traffic():
             set_quarantine(host_only, active=True, mode="BUDGET")
             is_q = True
             status, badge_class, is_waste = f"BUDGET CAP TRIPPED (>{sym}{cap_val:,.0f}/mo)", "quarantined", True
-        elif errors == total:
+        elif errors == total and total >= 3:
             status, badge_class, is_waste = "DEAD ZOMBIE (100% Failing)", "danger", True
         elif total >= 3 and unique_resp == 1:
             status, badge_class, is_waste = "STALE ZOMBIE (Identical Loop)", "warning", True
@@ -2118,16 +2119,16 @@ def analyze_traffic():
             status, badge_class, is_waste = "NAT EGRESS WASTE (Use VPC Endpoint)", "warning", True
         elif is_silent_llm_degradation:
             status, badge_class, is_waste = f"AI SILENT DEGRADATION ({int(avg_bytes)}B / {avg_ms}ms)", "warning", True
-        elif is_shadow_ai:
-            status, badge_class, is_waste = "SHADOW AI (Unapproved Vendor)", "warning", True
-        elif detect_rogue_agent_behavior(caller_label, endpoint):
-            status = detect_rogue_agent_behavior(caller_label, endpoint)
-            badge_class, is_waste = "danger", True
         elif endpoint in agent_overhead_map:
             opt_info = agent_overhead_map[endpoint]
             status, badge_class, is_waste = opt_info["label"], "warning", True
             est_annual_cost = max(est_annual_cost, opt_info["recoverable_gbp"])
             traj_steps = opt_info.get("trajectory_steps", "")
+        elif is_shadow_ai:
+            status, badge_class, is_waste = "SHADOW AI (Unapproved Vendor)", "warning", True
+        elif detect_rogue_agent_behavior(caller_label, endpoint):
+            status = detect_rogue_agent_behavior(caller_label, endpoint)
+            badge_class, is_waste = "danger", True
         elif endpoint.startswith("http://"):
             status, badge_class = "SECURITY RISK (Unencrypted HTTP)", "danger"
             security_risks += 1
@@ -2168,6 +2169,8 @@ def analyze_traffic():
             "diagnosis": status,
             "badge_class": badge_class,
             "is_quarantined": is_q,
+            "has_baseline": has_baseline,
+            "observed_spend_gbp": observed_spend_gbp,
         })
 
     return report, round(total_annual_savings, 2), zombie_count, security_risks, total_calls_all
@@ -2239,7 +2242,7 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
 
         endpoint = params.get("endpoint", [""]).pop(0)
         parsed_ep = urllib.parse.urlparse(endpoint if "://" in endpoint else f"https://{endpoint}")
-        target_key = f"https://{parsed_ep.hostname}:443" if (endpoint.startswith("https://") and parsed_ep.hostname) else endpoint
+        target_key = f"https://{parsed_ep.hostname}:{parsed_ep.port or 443}" if (endpoint.startswith("https://") and parsed_ep.hostname) else endpoint
 
         if self.path == "/action/quarantine" and endpoint:
             action = params.get("action", [""]).pop(0)
@@ -2259,8 +2262,13 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
             except ValueError:
                 db_execute("DELETE FROM budget_caps WHERE endpoint IN (?, ?)", (target_key, endpoint), flush_now=True)
         elif self.path == "/action/approve_ai" and endpoint:
-            db_execute("INSERT OR REPLACE INTO approved_ai (endpoint, approved_at) VALUES (?, ?)", (target_key, time.time()), flush_now=True)
-            security_audit_log("AI_VENDOR_APPROVED", f"Approved AI endpoint {target_key}", self.client_address[0])
+            already = db_execute("SELECT 1 FROM approved_ai WHERE endpoint IN (?, ?)", (target_key, endpoint), fetch="one")
+            if already:
+                db_execute("DELETE FROM approved_ai WHERE endpoint IN (?, ?)", (target_key, endpoint), flush_now=True)
+                security_audit_log("AI_VENDOR_REVOKED", f"Revoked AI approval for {target_key}", self.client_address[0])
+            else:
+                db_execute("INSERT OR REPLACE INTO approved_ai (endpoint, approved_at) VALUES (?, ?)", (target_key, time.time()), flush_now=True)
+                security_audit_log("AI_VENDOR_APPROVED", f"Approved AI endpoint {target_key}", self.client_address[0])
         elif self.path == "/action/sovereign":
             new_state = "false" if is_sovereign_eu_mode() else "true"
             db_execute("INSERT OR REPLACE INTO system_state (key, value) VALUES ('sovereign_eu', ?)", (new_state,), flush_now=True)
@@ -2428,7 +2436,13 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
             safe_cat = html.escape(i["category"])
             safe_diag = html.escape(i["diagnosis"])
             token_tag = f" | {html.escape(i['detected_model'])} ({i['total_tokens']:,} tok)" if i.get("total_tokens", 0) > 0 else ""
-            waste_str = f"{fmt_currency(i['est_annual_waste'])}/yr" if i["est_annual_waste"] > 0 else "-"
+            if not i.get("has_baseline", True) and i["est_annual_waste"] <= 0:
+                waste_str = tag("span", "style='color:#8b949e;font-weight:400;font-size:12px;'", "Collecting baseline...")
+            elif i["est_annual_waste"] > 0:
+                obs_note = f" ({fmt_currency(i['observed_spend_gbp'])} spent)" if i.get("observed_spend_gbp", 0) > 0 else ""
+                waste_str = f"{fmt_currency(i['est_annual_waste'])}/yr" + tag("div", "style='font-size:11px;color:#8b949e;font-weight:400;'", f"Observed{obs_note}")
+            else:
+                waste_str = "-"
             cap_val_str = f"{int(i['budget_cap_gbp'])}" if i["budget_cap_gbp"] else ""
             btn_action = "release" if i["is_quarantined"] else "block"
             btn_label = "Release" if i["is_quarantined"] else "Quarantine"
@@ -2443,7 +2457,12 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
                 )
                 if i["is_shadow_ai"]
                 else (
-                    tag("span", "style='background:rgba(63,185,80,0.12);border:1px solid rgba(63,185,80,0.35);color:#3fb950;padding:4px 8px;border-radius:6px;font-size:11px;font-weight:600;'", "✓ Approved")
+                    tag(
+                        "form", "method='POST' action='/action/approve_ai' style='margin:0;'",
+                        tag("input", f"type='hidden' name='csrf' value='{csrf}'", void=True)
+                        + tag("input", f"type='hidden' name='endpoint' value='{safe_ep}'", void=True)
+                        + tag("button", "type='submit' style='background:rgba(63,185,80,0.12);border:1px solid rgba(63,185,80,0.35);color:#3fb950;padding:4px 8px;border-radius:6px;font-size:11px;font-weight:600;cursor:pointer;'", "✓ Approved (Revoke)")
+                    )
                     if i["category"] == "AI / LLM Inference"
                     else ""
                 )
