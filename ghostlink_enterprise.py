@@ -989,11 +989,11 @@ def log_request(endpoint, method, caller, status_code, body_bytes, latency_ms: i
         parsed_ep = urllib.parse.urlparse(endpoint if "://" in endpoint else f"https://{endpoint}")
         host_only = f"https://{parsed_ep.hostname}:{parsed_ep.port or 443}" if parsed_ep.hostname else endpoint
         _check_realtime_budget_cap(endpoint, host_only)
-        if AUTO_QUARANTINE_ACTIVE and not is_quarantined(host_only):
-            if detect_ai_agent_retry_loop(endpoint):
-                set_quarantine(host_only, active=True, mode="AILOOP")
-            elif detect_rogue_agent_behavior(caller, endpoint):
-                set_quarantine(host_only, active=True, mode="ROGUE")
+    if AUTO_QUARANTINE_ACTIVE and not is_quarantined(host_only):
+        if detect_ai_agent_retry_loop(endpoint):
+            set_quarantine(host_only, active=True, mode="AILOOP")
+        elif is_ai_endpoint(endpoint) and detect_rogue_agent_behavior(caller, endpoint):
+            set_quarantine(host_only, active=True, mode="ROGUE")
 
 _PACKAGE_WORKAROUND_DOMAINS = (
     "pypi.org", "files.pythonhosted.org", "registry.npmjs.org",
@@ -1148,7 +1148,7 @@ def detect_rogue_agent_behavior(caller: str, endpoint: str) -> str:
         parsed_h = urllib.parse.urlparse(ep if "://" in ep else f"https://{ep}").hostname
         if parsed_h:
             distinct_hosts.add(parsed_h.lower())
-    if len(distinct_hosts) >= 5:
+    if len(distinct_hosts) >= 8:
         return f"ROGUE EARLY-WARNING (Tool-Fanout Explosion: {len(distinct_hosts)} domains/30s)"
 
     # Signature 2: Exponential Token Acceleration on THIS specific endpoint (4 consecutive turns >= 1.5x prior turn)
