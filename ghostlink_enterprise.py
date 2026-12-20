@@ -1469,6 +1469,47 @@ def prune_oversized_tool_json(endpoint: str, content_type: str, body_bytes: byte
         pass
     return body_bytes
 
+_PROMPT_CACHE_INJECTED_TOTAL = 0
+PROMPT_CACHE_INJECT_ENABLED = os.environ.get("GHOSTLINK_PROMPT_CACHE", "true").strip().lower() == "true"
+
+def inject_anthropic_prompt_cache(endpoint: str, req_body: bytes) -> bytes:
+    """Injects ephemeral cache_control breakpoints onto large (>=2KB) Anthropic/Bedrock system prompts & tool schemas."""
+    global _PROMPT_CACHE_INJECTED_TOTAL
+    if not PROMPT_CACHE_INJECT_ENABLED or not req_body or len(req_body) < 2048 or len(req_body) > 524288:
+        return req_body
+    ep_low = endpoint.lower()
+    is_claude_api = ("anthropic.com" in ep_low and "/messages" in ep_low) or ("bedrock" in ep_low and "claude" in ep_low)
+    if not is_claude_api or b'"cache_control"' in req_body:
+        return req_body
+    try:
+        data = json.loads(req_body.decode("utf-8"))
+        if not isinstance(data, dict):
+            return req_body
+        modified = False
+
+        # 1. Cache large system prompt (>= 2,048 chars / ~512+ tokens)
+        sys_val = data.get("system")
+        if isinstance(sys_val, str) and len(sys_val) >= 2048:
+            data["system"] = [{"type": "text", "text": sys_val, "cache_control": {"type": "ephemeral"}}]
+            modified = True
+        elif isinstance(sys_val, list) and sys_val and isinstance(sys_val[-1], dict):
+            if len(json.dumps(sys_val)) >= 2048 and "cache_control" not in sys_val[-1]:
+                sys_val[-1]["cache_control"] = {"type": "ephemeral"}
+                modified = True
+
+        # 2. Cache large tool definitions schema (>= 2,048 chars)
+        tools_val = data.get("tools")
+        if isinstance(tools_val, list) and tools_val and isinstance(tools_val[-1], dict):
+            if len(json.dumps(tools_val)) >= 2048 and "cache_control" not in tools_val[-1]:
+                tools_val[-1]["cache_control"] = {"type": "ephemeral"}
+                modified = True
+
+        if modified:
+            _PROMPT_CACHE_INJECTED_TOTAL += 1
+            return json.dumps(data, separators=(",", ":")).encode("utf-8")
+    except Exception:
+        pass
+    return req_body
 PRUNE_JSON_ENABLED = os.environ.get("GHOSTLINK_PRUNE_JSON", "true").strip().lower() == "true"
 LOOP_GUARDRAIL_MODE = os.environ.get("GHOSTLINK_LOOP_MODE", "steer").strip().lower()
 
@@ -1592,8 +1633,17 @@ def relay_mitm_https_stream(raw_client_sock: socket.socket, host: str, pinned_ip
                         return
                     continue
 
-                up_sock.sendall(raw_hdr_block)
-                up_sock.sendall(full_req_body)
+                out_req_body = inject_anthropic_prompt_cache(full_endpoint, full_req_body)
+                if len(out_req_body) != len(full_req_body):
+                    rewritten_hdrs = [
+                        hl for hl in raw_hdr_block[:-4].split(b"\r\n")
+                        if not hl.lower().startswith(b"content-length:")
+                    ]
+                    rewritten_hdrs.append(f"Content-Length: {len(out_req_body)}".encode("ascii"))
+                    up_sock.sendall(b"\r\n".join(rewritten_hdrs) + b"\r\n\r\n")
+                else:
+                    up_sock.sendall(raw_hdr_block)
+                up_sock.sendall(out_req_body)
             else:
                 up_sock.sendall(raw_hdr_block)
 
@@ -2625,6 +2675,7 @@ class DashboardUIHandler(BaseHTTPRequestHandler):
             + tag("div", "class='card'",
                 tag("div", "class='card-label'", "Cache Hits & Steered Loops")
                 + tag("div", "class='card-val' style='color:#58a6ff;'", f"{_CACHE_HITS_TOTAL} / {_STEERED_CALLS_TOTAL}")
+                + tag("div", "style='font-size:11.5px;color:#8b949e;margin-top:4px;'", f"{_PROMPT_CACHE_INJECTED_TOTAL} prompts accelerated • {'L7 MITM' if MITM_ENABLED else 'TLS SNI'}")
                 + tag("div", "style='font-size:11.5px;color:#8b949e;margin-top:4px;'", f"Mode: {LOOP_GUARDRAIL_MODE.upper()} • {'L7 MITM' if MITM_ENABLED else 'TLS SNI'}"))
             + tag("div", "class='card'",
                 tag("div", "class='card-label'", "Security & Residency Risks")
