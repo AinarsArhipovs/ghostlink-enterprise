@@ -880,6 +880,8 @@
             if (st.isSec) secCount++;
         });
 
+        const liveSavedEl = document.getElementById("sb-live-saved");
+        if (liveSavedEl) liveSavedEl.textContent = fmtMoney(sbLiveSavedGbp, 2);
         document.getElementById("sb-total-savings").textContent = fmtMoney(totalAnnualGbp, 2);
         document.getElementById("sb-sec-count").textContent = secCount;
 
