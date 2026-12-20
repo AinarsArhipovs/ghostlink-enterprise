@@ -305,8 +305,7 @@
         <div class="logo">👻 GhostLink <span style="color:var(--primary);font-size:11px;font-weight:700;">ENTERPRISE</span></div>
         <div class="nav-right">
             <div class="nav-links">
-                <a href="mailto:ghostlinktrial@gmail.com" style="background:#238636;border:1px solid #2ea043;color:#ffffff;padding:12px 22px;border-radius:8px;font-weight:700;text-decoration:none;display:inline-block;">Request 14-Day Enterprise Trial</a>
-                <a href="#sandbox">AI &amp; FinOps Sandbox</a>
+                <button type="button" onclick="document.getElementById('trial-modal').style.display='flex'" style="background:#238636;border:1px solid #2ea043;color:#ffffff;padding:12px 22px;border-radius:8px;font-weight:700;font-size:15px;cursor:pointer;">Request 14-Day Enterprise Trial</button>
                 <a href="#how-it-works">Capabilities</a>
                 <a href="#calculator">ROI Calculator</a>
                 <a href="#pricing">Pricing</a>
@@ -528,8 +527,8 @@
             </div>
         </div>
         <div style="margin-top:12px;text-align:center;">
-            <a href="mailto:ghostlinktrial@gmail.com" style="color:#58a6ff;font-size:13px;font-weight:600;text-decoration:none;">Or request a free 14-day staging trial &rarr;</a>
-        </div>        
+            <button type="button" onclick="document.getElementById('trial-modal').style.display='flex'" style="background:none;border:none;color:#58a6ff;font-size:13px;font-weight:600;cursor:pointer;padding:0;">Or request a free 14-day staging trial &rarr;</button>
+        </div>
         <div class="compare-wrapper">
             <div class="compare-header">Full Feature &amp; AI Governance Comparison</div>
             <div id="compare-table-mount" class="table-scroll"></div>
@@ -982,6 +981,55 @@
     callsSlider.addEventListener("input", updateROI);
     wasteSlider.addEventListener("input", updateROI);
     setCurrency("GBP", document.querySelector(".curr-btn"));
+</script>
+
+<!-- 14-Day Enterprise Trial Request Modal -->
+<div id="trial-modal" style="display:none;position:fixed;inset:0;background:rgba(1,4,9,0.82);z-index:9999;align-items:center;justify-content:center;padding:20px;">
+    <div style="background:#161b22;border:1px solid #30363d;border-radius:12px;max-width:460px;width:100%;padding:28px;color:#c9d1d9;position:relative;">
+        <button type="button" onclick="document.getElementById('trial-modal').style.display='none'" style="position:absolute;top:14px;right:16px;background:none;border:none;color:#8b949e;font-size:20px;cursor:pointer;">&times;</button>
+        <h3 style="margin:0 0 8px;color:#f0f6fc;font-size:20px;">Request 14-Day Enterprise Trial</h3>
+        <p style="margin:0 0 18px;font-size:13.5px;color:#8b949e;line-height:1.5;">
+            Receive an offline ECDSA-signed 14-day Enterprise license key (<code>GL-...</code>) for your staging cluster. Zero phone calls required.
+        </p>
+
+        <label style="display:block;font-size:12px;font-weight:700;color:#8b949e;margin-bottom:4px;">COMPANY / ORGANIZATION NAME</label>
+        <input id="trial-org" type="text" placeholder="e.g. Acme AI Ltd" style="width:100%;box-sizing:border-box;background:#0d1117;border:1px solid #30363d;color:#f0f6fc;padding:10px 12px;border-radius:6px;margin-bottom:12px;font-size:14px;">
+
+        <label style="display:block;font-size:12px;font-weight:700;color:#8b949e;margin-bottom:4px;">WORK EMAIL ADDRESS</label>
+        <input id="trial-email" type="email" placeholder="you@company.com" style="width:100%;box-sizing:border-box;background:#0d1117;border:1px solid #30363d;color:#f0f6fc;padding:10px 12px;border-radius:6px;margin-bottom:16px;font-size:14px;">
+
+        <button type="button" onclick="prepareTrialRequest()" style="width:100%;background:#238636;border:1px solid #2ea043;color:#fff;padding:11px;border-radius:6px;font-weight:700;font-size:14px;cursor:pointer;">Prepare Trial Key Request</button>
+
+        <div id="trial-output" style="display:none;margin-top:16px;background:#0d1117;border:1px solid #30363d;border-radius:8px;padding:14px;font-size:12.5px;">
+            <div style="color:#3fb950;font-weight:700;margin-bottom:6px;">&#10003; Ready to send to <span style="color:#79c0ff;">ghostlinktrial@gmail.com</span></div>
+            <pre id="trial-msg-box" style="white-space:pre-wrap;color:#c9d1d9;margin:0 0 10px;font-family:monospace;font-size:12px;"></pre>
+            <div style="display:flex;gap:8px;">
+                <button type="button" onclick="copyTrialMessage()" style="flex:1;background:#21262d;border:1px solid #30363d;color:#f0f6fc;padding:8px;border-radius:6px;font-weight:600;cursor:pointer;">Copy Message</button>
+                <a id="trial-mailto-link" href="#" style="flex:1;text-align:center;background:#1f6feb;color:#fff;padding:8px;border-radius:6px;font-weight:600;text-decoration:none;">Open Mail App</a>
+            </div>
+        </div>
+    </div>
+</div>
+<script>
+function prepareTrialRequest() {
+    var org = (document.getElementById('trial-org').value || '').trim();
+    var email = (document.getElementById('trial-email').value || '').trim();
+    if (!org || !email || email.indexOf('@') === -1) {
+        alert('Please enter your company name and work email address.');
+        return;
+    }
+    var vendorEmail = 'ghostlinktrial@gmail.com';
+    var subject = 'GhostLink 14-Day Enterprise Trial Request - ' + org;
+    var body = 'Organization: ' + org + '\nWork Email: ' + email + '\nRequested Tier: ENTERPRISE (14-Day Staging Trial)\n\nPlease send my signed GL-... license key.';
+    document.getElementById('trial-msg-box').textContent = 'To: ' + vendorEmail + '\nSubject: ' + subject + '\n\n' + body;
+    document.getElementById('trial-mailto-link').href = 'mailto:' + vendorEmail + '?subject=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(body);
+    document.getElementById('trial-output').style.display = 'block';
+}
+function copyTrialMessage() {
+    var txt = document.getElementById('trial-msg-box').textContent;
+    navigator.clipboard.writeText(txt);
+    alert('Copied! Paste into Gmail, Outlook, or LinkedIn and send to receive your 14-day key.');
+}
 </script>
 
 </body>
