@@ -276,11 +276,14 @@ def init_db():
             c.execute("ALTER TABLE overhead_patterns ADD COLUMN trajectory_steps TEXT DEFAULT ''")
         except sqlite3.OperationalError:
             pass
+        try: c.execute("ALTER TABLE overhead_patterns ADD COLUMN trace_id TEXT DEFAULT ''")
+        except sqlite3.OperationalError: pass
         for col_def in (
             "model_name TEXT DEFAULT ''",
             "prompt_tokens INTEGER DEFAULT 0",
             "completion_tokens INTEGER DEFAULT 0",
             "exact_cost_gbp REAL DEFAULT 0.0",
+            "trace_id TEXT DEFAULT ''",
         ):
             try:
                 c.execute(f"ALTER TABLE traffic_log ADD COLUMN {col_def}")
@@ -970,7 +973,7 @@ def _check_realtime_budget_cap(endpoint: str, host_only: str):
     if (est_monthly_gbp * rate) > cap_val:
         set_quarantine(host_only, active=True, mode="BUDGET")
 
-def log_request(endpoint, method, caller, status_code, body_bytes, latency_ms: int = 0, resp_bytes: bytes = b""):
+def log_request(endpoint, method, caller, status_code, body_bytes, latency_ms: int = 0, resp_bytes: bytes = b"", trace_id: str = ""):
     global _INSERT_COUNT
     _INSERT_COUNT += 1
     if _INSERT_COUNT % 5000 == 0:
@@ -981,9 +984,9 @@ def log_request(endpoint, method, caller, status_code, body_bytes, latency_ms: i
     model_name, p_tok, c_tok, exact_cost = extract_ai_token_usage(endpoint, token_source)
     db_execute(
         """INSERT INTO traffic_log 
-           (endpoint, method, caller, status_code, payload_hash, bytes_transferred, latency_ms, timestamp, model_name, prompt_tokens, completion_tokens, exact_cost_gbp) 
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-        (endpoint, method, caller, status_code, payload_hash, len(body_bytes), int(latency_ms), time.time(), model_name, p_tok, c_tok, exact_cost),
+           (endpoint, method, caller, status_code, payload_hash, bytes_transferred, latency_ms, timestamp, model_name, prompt_tokens, completion_tokens, exact_cost_gbp, trace_id) 
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        (endpoint, method, caller, status_code, payload_hash, len(body_bytes), int(latency_ms), time.time(), model_name, p_tok, c_tok, exact_cost, trace_id),
     )
     if status_code != 451 and method != "CACHE_HIT":
         parsed_ep = urllib.parse.urlparse(endpoint if "://" in endpoint else f"https://{endpoint}")
@@ -1001,17 +1004,17 @@ _PACKAGE_WORKAROUND_DOMAINS = (
 )
 
 def detect_agent_overhead_trajectories() -> dict:
-    """Reconstructs per-caller sessions, records Zero-PII step traces, and accumulates cross-run patterns."""
+    """Reconstructs per-caller sessions, records Zero-PII step & OTLP trace IDs, and accumulates cross-run patterns."""
     cutoff = time.time() - 3600.0
     rows = db_execute(
-        """SELECT caller, endpoint, status_code, prompt_tokens, completion_tokens, exact_cost_gbp, timestamp
+        """SELECT caller, endpoint, status_code, prompt_tokens, completion_tokens, exact_cost_gbp, timestamp, trace_id
            FROM traffic_log WHERE method != 'CACHE_HIT' AND timestamp >= ? ORDER BY caller ASC, timestamp ASC""",
         (cutoff,),
         fetch="all",
     ) or []
 
     sessions_by_caller = dict()
-    for caller, ep, status, p_tok, c_tok, cost_gbp, ts in rows:
+    for caller, ep, status, p_tok, c_tok, cost_gbp, ts, tr_id in rows:
         if status >= 400:
             continue
         c_key = f"{caller or 'unknown-service'}|{ep}"
@@ -1023,12 +1026,15 @@ def detect_agent_overhead_trajectories() -> dict:
                 "ai_endpoints": list(),
                 "pkg_domains": set(),
                 "steps": list(),
+                "trace_id": "",
                 "ai_calls": 0,
                 "tokens": 0,
                 "cost_gbp": 0.0,
             })
         sess = plist[-1]
         sess["last_ts"] = float(ts)
+        if tr_id and not sess["trace_id"]:
+            sess["trace_id"] = tr_id
         ep_low = ep.lower()
         step_tok = int((p_tok or 0) + (c_tok or 0))
         parsed_s = urllib.parse.urlparse(ep if "://" in ep else f"https://{ep}")
@@ -1070,7 +1076,8 @@ def detect_agent_overhead_trajectories() -> dict:
                 tot_cnt = (int(existing[0]) if existing else 0) + add_cnt
                 tot_tok = (int(existing[1]) if existing else 0) + add_tok
                 tot_gbp = (float(existing[2]) if existing else 0.0) + add_gbp
-                trace_str = "\n".join(latest["steps"])
+                trace_prefix = f"OTLP Trace ID: {latest['trace_id']}\n" if latest.get("trace_id") else ""
+                trace_str = trace_prefix + "\n".join(latest["steps"])
                 db_execute(
                     """INSERT OR REPLACE INTO overhead_patterns
                        (pattern_key, endpoint, caller, pattern_type, detail, occurrence_count, total_tokens, recoverable_gbp, last_session_ts, last_seen, trajectory_steps)
@@ -1096,7 +1103,8 @@ def detect_agent_overhead_trajectories() -> dict:
                 tot_cnt = (int(existing[0]) if existing else 0) + add_cnt
                 tot_tok = (int(existing[1]) if existing else 0) + add_tok
                 tot_gbp = (float(existing[2]) if existing else 0.0) + add_gbp
-                trace_str = "\n".join(latest["steps"])
+                trace_prefix = f"OTLP Trace ID: {latest['trace_id']}\n" if latest.get("trace_id") else ""
+                trace_str = trace_prefix + "\n".join(latest["steps"])
                 db_execute(
                     """INSERT OR REPLACE INTO overhead_patterns
                        (pattern_key, endpoint, caller, pattern_type, detail, occurrence_count, total_tokens, recoverable_gbp, last_session_ts, last_seen, trajectory_steps)
@@ -1528,9 +1536,14 @@ def relay_mitm_https_stream(raw_client_sock: socket.socket, host: str, pinned_ip
             req_content_len = None
             req_chunked = False
             client_wants_close = False
+            req_trace_id = ""
             for hline in hdr_bytes.split(b"\r\n"):
                 low = hline.lower()
-                if low.startswith(b"host:"):
+                if low.startswith(b"traceparent:"):
+                    tp_parts = hline.split(b":", 1)[1].strip().decode("ascii", errors="ignore").split("-")
+                    if len(tp_parts) >= 2 and len(tp_parts[1]) == 32 and tp_parts[1].isalnum():
+                        req_trace_id = tp_parts[1].lower()
+                elif low.startswith(b"host:"):
                     inner_host = hline.split(b":", 1)[1].strip().decode("latin1", errors="ignore").split(":")[0]
                     if inner_host and inner_host.lower() != host.lower():
                         security_audit_log("MITM_HOST_MISMATCH", f"Blocked Host={inner_host} inside tunnel to {host}")
@@ -1680,7 +1693,7 @@ def relay_mitm_https_stream(raw_client_sock: socket.socket, host: str, pinned_ip
 
             elapsed_ms = int((time.monotonic() - req_t0) * 1000)
             combined_resp = bytes(resp_sample) + (b"\n" + bytes(resp_tail) if resp_tail else b"")
-            log_request(full_endpoint, m_method, caller, real_status, bytes(req_sample) + combined_resp, elapsed_ms, resp_bytes=combined_resp)
+            log_request(full_endpoint, m_method, caller, real_status, bytes(req_sample) + combined_resp, elapsed_ms, resp_bytes=combined_resp, trace_id=req_trace_id)
 
             if client_wants_close or server_wants_close:
                 return
