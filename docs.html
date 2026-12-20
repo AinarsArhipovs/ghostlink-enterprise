@@ -118,6 +118,11 @@
         <li><strong>Active AI Optimization Suite (Cache, Steering &amp; Pruning):</strong> Serves repeated deterministic LLM calls (<code>temperature &lt;= 0.2</code>) from a Zero-PII RAM cache in <code>2ms</code> for zero token cost, injects graceful <code>HTTP 200</code> loop-escape assistant messages (<code>GHOSTLINK_LOOP_MODE=steer</code>) so stuck agents recover without crashing, and compacts oversized (<code>&gt;16KB</code>) external JSON tool outputs to slash context-window bloat.</li>
         <li><strong>Zero-PII Rogue Agent Early-Warning Detector:</strong> Catches pre-spiral anomalies before context limits blow up—flagging <strong>Tool-Fanout Explosions</strong> (&ge;5 distinct external domains sprayed in 30s) and <strong>Exponential Token Surges</strong> (4 consecutive turns growing &ge;1.5&times;), with 1-command sub-CA setup via <code>--init-ca</code>.</li>
     </ul>
+    <h3>One-Command Internal Sub-CA Generator (<code>--init-ca</code>)</h3>
+    <p>Generate a ready-to-mount ECDSA P-256 sub-CA certificate and <code>0600</code> private key without external OpenSSL tools:</p>
+    <pre>python3 ghostlink_enterprise.py --init-ca ./certs
+export GHOSTLINK_MITM_CA_CERT="./certs/ghostlink-mitm-ca.crt"
+export GHOSTLINK_MITM_CA_KEY="./certs/ghostlink-mitm-ca.key"</pre>
 
     <h2>2. Quickstart Installation</h2>
     <h3>Option A: Kubernetes Helm Deployment (Recommended)</h3>
@@ -160,7 +165,7 @@
     </div>
 
     <h2>5. Live End-to-End Verification (<code>selftest.py</code>)</h2>
-    <p>Every release includes <code>selftest.py</code>, which spins up a local HTTPS upstream server, mounts an ephemeral sub-CA, fires authenticated Layer-7 MITM traffic, verifies dynamic <code>gpt-4o</code> token metering, and confirms real-time <code>HTTP 451</code> loop blocking:</p>
+    <p>Every release includes <code>selftest.py</code>, which spins up 5 local HTTPS upstream servers, mounts an ephemeral sub-CA, and verifies all 5 active engines end-to-end: <code>2ms</code> Deterministic LLM Response Caching, graceful <code>HTTP 200</code> Loop-Escape Steering, cross-run <code>Agent Overhead</code> trajectory detection, <code>Rogue Agent</code> token-surge early-warning, and <code>&gt;16KB</code> JSON tool-output pruning:</p>
     <pre>git clone https://github.com
 cd ghostlink-enterprise
 python3 selftest.py</pre>

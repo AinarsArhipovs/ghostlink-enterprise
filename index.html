@@ -343,8 +343,9 @@
 
             <div class="sandbox-body">
                 <div class="sb-kpis">
+                    <div class="sb-kpi" style="border-color:#238636;"><span>Actual Spend Saved (Live)</span><strong id="sb-live-saved" style="color:#3fb950;">£1,840.00</strong></div>
                     <div class="sb-kpi"><span>Est. Annual Recoverable Waste</span><strong id="sb-total-savings" style="color:var(--accent);">£61,420.00</strong></div>
-                    <div class="sb-kpi"><span>Governance &amp; AI Loop Issues</span><strong id="sb-issue-count" style="color:var(--primary);">4</strong></div>
+                    <div class="sb-kpi"><span>Cache Hits &amp; Steered Loops</span><strong id="sb-cache-steer" style="color:#60a5fa;">142 hits / 19 steered</strong></div>
                     <div class="sb-kpi"><span>Security &amp; Residency Risks</span><strong id="sb-sec-count" style="color:var(--danger);">1</strong></div>
                 </div>
 
@@ -352,6 +353,7 @@
                     <div class="sb-filters">
                         <button class="sb-filter-btn active" onclick="setFilter('all', this)">All (5)</button>
                         <button class="sb-filter-btn" onclick="setFilter('waste', this)">Waste &amp; AI Loops</button>
+                        <button class="sb-filter-btn" onclick="setFilter('rogue', this)">Rogue &amp; Overhead</button>
                         <button class="sb-filter-btn" onclick="setFilter('ai', this)">AI / LLM Only</button>
                         <button class="sb-filter-btn" onclick="setFilter('security', this)">Security &amp; Residency</button>
                     </div>
@@ -772,16 +774,35 @@
         btnEl.classList.add("active");
         renderSandbox();
     }
+    let sbLiveSavedGbp = 1840.0;
+    let sbCacheHits = 142;
+    let sbSteeredLoops = 19;
+
+    function simulateCacheHit(id) {
+        const item = sandboxData.find(x => x.id === id);
+        if (!item) return;
+        sbCacheHits += 1;
+        sbLiveSavedGbp += 18.5;
+        document.getElementById("sb-live-saved").textContent = fmtMoney(sbLiveSavedGbp, 2);
+        document.getElementById("sb-cache-steer").textContent = sbCacheHits + " hits / " + sbSteeredLoops + " steered";
+        document.getElementById("sb-status-msg").textContent =
+            "Deterministic Cache HIT (2ms, 0 tokens spent) on " + item.endpoint + " — saved " + fmtMoney(18.5, 2) + " instantly!";
+    }
+
     function simulateLoop(id) {
         const item = sandboxData.find(x => x.id === id);
         if (!item) return;
         item.calls += 4500;
         item.monthlySpendGbp += 420;
+        sbSteeredLoops += 1;
+        sbLiveSavedGbp += 145.0;
+        document.getElementById("sb-live-saved").textContent = fmtMoney(sbLiveSavedGbp, 2);
+        document.getElementById("sb-cache-steer").textContent = sbCacheHits + " hits / " + sbSteeredLoops + " steered";
         if (!item.quarantined) {
             item.quarantined = true;
             item.quarantineType = "AILOOP";
             document.getElementById("sb-status-msg").textContent =
-                "AI Agent Loop Breaker Tripped! Detected identical retry storm on " + item.endpoint + " and halted spend immediately.";
+                "Loop-Escape Guardrail Active! Steered stuck agent on " + item.endpoint + " via graceful HTTP 200 recovery message.";
         }
         renderSandbox();
     }
@@ -798,12 +819,14 @@
     }
 
     function approveAi(id) {
-        const item = sandboxData.find(x => x.id === id);
-        if (!item) return;
-        item.shadowAi = false;
-        document.getElementById("sb-status-msg").textContent = "Approved " + item.endpoint + " as an authorized enterprise AI vendor.";
-        renderSandbox();
-    }
+     const item = sandboxData.find(x => x.id === id);
+     if (!item) return;
+     item.shadowAi = !item.shadowAi;
+     document.getElementById("sb-status-msg").textContent = item.shadowAi
+         ? "Revoked AI approval for " + item.endpoint + " (flagged as Shadow AI)."
+         : "Approved AI vendor " + item.endpoint + " for enterprise use.";
+     renderSandbox();
+ }
 
     function showFix(id) {
         const item = sandboxData.find(x => x.id === id);
@@ -858,7 +881,6 @@
         });
 
         document.getElementById("sb-total-savings").textContent = fmtMoney(totalAnnualGbp, 2);
-        document.getElementById("sb-issue-count").textContent = issueCount;
         document.getElementById("sb-sec-count").textContent = secCount;
 
         const tbl = document.createElement("table");
@@ -881,6 +903,7 @@
             if (currentFilter === "waste" && !st.isWaste) return;
             if (currentFilter === "ai" && !item.category.startsWith("AI / LLM")) return;
             if (currentFilter === "security" && !st.isSec) return;
+            if (currentFilter === "rogue" && item.category.indexOf("AI / LLM") !== 0) return;
             if (q && !item.endpoint.toLowerCase().includes(q) && !item.caller.toLowerCase().includes(q)) return;
 
             const tr = document.createElement("tr");
@@ -926,12 +949,18 @@
             btnWrap.style.cssText = "display:flex;gap:5px;flex-wrap:wrap;";
 
             if (item.budgetCapGbp) {
-                const simBtn = document.createElement("button");
-                simBtn.className = "sb-btn sb-btn-sim";
-                simBtn.textContent = "+ Simulate Loop";
-                simBtn.onclick = () => simulateLoop(item.id);
-                btnWrap.appendChild(simBtn);
-            }
+             const simBtn = document.createElement("button");
+             simBtn.className = "sb-btn sb-btn-sim";
+             simBtn.textContent = "+ Simulate Loop";
+             simBtn.onclick = () => simulateLoop(item.id);
+             btnWrap.appendChild(simBtn);
+
+             const cacheBtn = document.createElement("button");
+             cacheBtn.className = "sb-btn sb-btn-sim";
+             cacheBtn.textContent = "+ Cache Hit";
+             cacheBtn.onclick = () => simulateCacheHit(item.id);
+             btnWrap.appendChild(cacheBtn);
+         }
 
             const qBtn = document.createElement("button");
             qBtn.className = item.quarantined ? "sb-btn sb-btn-rel" : "sb-btn sb-btn-q";
@@ -939,10 +968,10 @@
             qBtn.onclick = () => toggleQuarantine(item.id);
             btnWrap.appendChild(qBtn);
 
-            if (item.shadowAi) {
+            if (item.category.indexOf("AI / LLM") === 0) {
                 const aiBtn = document.createElement("button");
-                aiBtn.className = "sb-btn sb-btn-sim";
-                aiBtn.textContent = "Approve AI";
+                aiBtn.className = item.shadowAi ? "sb-btn sb-btn-sim" : "sb-btn sb-btn-rel";
+                aiBtn.textContent = item.shadowAi ? "Approve AI" : "✓ Approved";
                 aiBtn.onclick = () => approveAi(item.id);
                 btnWrap.appendChild(aiBtn);
             }
