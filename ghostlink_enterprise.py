@@ -1478,7 +1478,7 @@ def inject_anthropic_prompt_cache(endpoint: str, req_body: bytes) -> bytes:
     if not PROMPT_CACHE_INJECT_ENABLED or not req_body or len(req_body) < 2048 or len(req_body) > 524288:
         return req_body
     ep_low = endpoint.lower()
-    is_claude_api = ("anthropic.com" in ep_low and "/messages" in ep_low) or ("bedrock" in ep_low and "claude" in ep_low)
+    is_claude_api = "https://anthropic.com" in ep_low and "/messages" in ep_low
     if not is_claude_api or b'"cache_control"' in req_body:
         return req_body
     try:
@@ -1578,12 +1578,15 @@ def relay_mitm_https_stream(raw_client_sock: socket.socket, host: str, pinned_ip
             req_chunked = False
             client_wants_close = False
             req_trace_id = ""
+            req_auth_digest = ""
             for hline in hdr_bytes.split(b"\r\n"):
                 low = hline.lower()
                 if low.startswith(b"traceparent:"):
                     tp_parts = hline.split(b":", 1)[1].strip().decode("ascii", errors="ignore").split("-")
                     if len(tp_parts) >= 2 and len(tp_parts[1]) == 32 and tp_parts[1].isalnum():
                         req_trace_id = tp_parts[1].lower()
+                elif low.startswith((b"authorization:", b"x-api-key:")):
+                    req_auth_digest = hashlib.sha256(hline.split(b":", 1)[1].strip()).hexdigest()[:16]
                 elif low.startswith(b"host:"):
                     inner_host = hline.split(b":", 1)[1].strip().decode("latin1", errors="ignore").split(":")[0]
                     if inner_host and inner_host.lower() != host.lower():
@@ -1623,7 +1626,8 @@ def relay_mitm_https_stream(raw_client_sock: socket.socket, host: str, pinned_ip
                 full_req_body = b"".join(req_body_chunks)
 
                 # Engine 1: Zero-PII Deterministic LLM Response Cache (2ms HIT, 0 tokens spent)
-                cache_key = _compute_deterministic_llm_cache_key(full_endpoint, full_req_body)
+                raw_ck = _compute_deterministic_llm_cache_key(full_endpoint, full_req_body)
+                cache_key = f"{raw_ck}:{req_auth_digest}" if raw_ck else ""
                 cached_resp = _get_cached_llm_response(cache_key)
                 if cached_resp:
                     client_tls.sendall(cached_resp)
@@ -1723,7 +1727,8 @@ def relay_mitm_https_stream(raw_client_sock: socket.socket, host: str, pinned_ip
                             full_resp_chunks.append(chunk)
                     if full_resp_chunks and not server_wants_close:
                         raw_resp_payload = b"".join(full_resp_chunks)
-                        c_key = _compute_deterministic_llm_cache_key(full_endpoint, b"".join(req_body_chunks))
+                        raw_ck2 = _compute_deterministic_llm_cache_key(full_endpoint, b"".join(req_body_chunks))
+                        c_key = f"{raw_ck2}:{req_auth_digest}" if raw_ck2 else ""
                         if c_key:
                             _, p_tok, c_tok, real_cost_gbp = extract_ai_token_usage(full_endpoint, raw_resp_payload)
                             cached_hdr = resp_hdr_block[:-4] + b"\r\nX-GhostLink-Cache: HIT\r\n\r\n"
