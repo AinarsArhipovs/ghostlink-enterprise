@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Documentation &amp; Quickstart | GhostLink Enterprise v3.9.5</title>
+    <title>Documentation &amp; Quickstart | GhostLink Enterprise v3.10.0</title>
     <style>
         :root {
             --bg: #090d16;
@@ -101,7 +101,7 @@
     </nav>
 
     <div class="doc-hero">
-        <div class="badge">RELEASE v3.9.5 • PRODUCTION DOCUMENTATION</div>
+        <div class="badge">RELEASE v3.10.0 • PRODUCTION DOCUMENTATION</div>
         <h1>GhostLink Technical Documentation &amp; Quickstart</h1>
         <p style="color:var(--muted);max-width:740px;">Self-hosted Kubernetes &amp; Docker AI Governance and Cloud FinOps Sidecar. Inspects outbound traffic at the Linux kernel layer with zero SDK changes, real LLM token metering, and zero-PII storage.</p>
     </div>
@@ -117,6 +117,7 @@
         <li><strong>Continuous Agent Overhead Trajectory Optimization:</strong> Groups outbound calls into per-agent execution sessions to uncover recurring inefficiencies across successful (<code>200 OK</code>) runs—such as agents repeatedly installing missing packages at runtime (<code>pypi.org</code>, <code>npmjs.com</code>) or taking excessive multi-turn reasoning loops—and generates concrete Dockerfile and parallel-tool fixes.</li>
         <li><strong>Active AI Optimization Suite (Cache, Steering &amp; Pruning):</strong> Serves repeated deterministic LLM calls (<code>temperature &lt;= 0.2</code>) from a Zero-PII RAM cache in <code>2ms</code> for zero token cost, injects graceful <code>HTTP 200</code> loop-escape assistant messages (<code>GHOSTLINK_LOOP_MODE=steer</code>) so stuck agents recover without crashing, and compacts oversized (<code>&gt;16KB</code>) external JSON tool outputs to slash context-window bloat.</li>
         <li><strong>Zero-PII Rogue Agent Early-Warning Detector:</strong> Catches pre-spiral anomalies before context limits blow up—flagging <strong>Tool-Fanout Explosions</strong> (&ge;5 distinct external domains sprayed in 30s) and <strong>Exponential Token Surges</strong> (4 consecutive turns growing &ge;1.5&times;), with 1-command sub-CA setup via <code>--init-ca</code>.</li>
+        <li><strong>OpenTelemetry (<code>W3C traceparent</code>) Trace Correlation:</strong> Automatically extracts the 32-character <code>trace_id</code> from outbound <code>traceparent</code> headers in Layer-7 MITM mode and attaches it to <code>Inspect Session Trajectory</code>—letting engineers jump straight from a GhostLink loop alert to the exact microservice span in Grafana Tempo, Datadog, or Jaeger with zero prompt PII stored.</li>
     </ul>
     <h3>One-Command Internal Sub-CA Generator (<code>--init-ca</code>)</h3>
     <p>Generate a ready-to-mount ECDSA P-256 sub-CA certificate and <code>0600</code> private key without external OpenSSL tools:</p>
@@ -148,7 +149,7 @@ export GHOSTLINK_MITM_CA_KEY="./certs/ghostlink-mitm-ca.key"</pre>
   -e GHOSTLINK_ADMIN_PASSWORD="StrongAdminPassword2026!" \
   -e GHOSTLINK_PROXY_TOKEN="StrongProxyToken2026!" \
   -e GHOSTLINK_DB_ENCRYPTION_KEY="YourSecretPassphrase2026" \
-  ghcr.io/ainarsarhipovs/ghostlink-enterprise:3.9.5</pre>
+  ghcr.io/ainarsarhipovs/ghostlink-enterprise:3.10.0</pre>
 
     <h2>3. Environment Variables</h2>
     <div id="env-table-mount" class="table-wrap"></div>
